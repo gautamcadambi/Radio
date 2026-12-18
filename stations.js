@@ -7,9 +7,8 @@
 
     kind: "stream"   any direct HTTPS radio stream (MP3 or AAC), via `streams`.
                      These keep playing when a phone locks or you switch apps.
-                     Optional `nowPlaying` reads the current song:
-                       { from: "somafm", channel: "indiepop" }
-                       { from: "radioparadise", chan: 2 }
+                     Optional `nowPlaying` reads the current song, for
+                     stations that publish it: { from: "kexp" }
     kind: "youtube"  a YouTube playlist ID, played on shuffle, via `playlist`
                      (optional `fallbackPlaylist` is tried if the first won't play),
                      or several playlists mixed together, via `sources`.
@@ -150,8 +149,8 @@ window.DIAL_STATIONS = [
     name: "Back Country Radio",
     short: "Country",
     mark: "Country",
-    numeral: "90.5",
-    dial: 90.5,
+    numeral: "91.6",
+    dial: 91.6,
     tagline: "Renegade country from Grassrivers",
     kind: "youtube",
     playlist: "PLeRpZgQ4wIBk",
@@ -283,65 +282,56 @@ window.DIAL_STATIONS = [
       "BAGeL Radio isn\u2019t reaching this browser. Check your connection, then try again."
   },
   {
-    id: "indiepop",
+    id: "kexp",
     group: "Live radio",
-    name: "Indie Pop Rocks!",
-    short: "Indie Pop",
-    numeral: "105.4",
-    dial: 105.4,
-    tagline: "Indie pop, old and new",
+    name: "KEXP 90.3",
+    short: "KEXP",
+    numeral: "90.3",
+    dial: 90.3,
+    tagline: "Indie and new music from Seattle",
     kind: "stream",
-    // SomaFM's own streams: AAC first, MP3 backups on two servers
     streams: [
-      "https://ice2.somafm.com/indiepop-128-aac",
-      "https://ice1.somafm.com/indiepop-128-mp3",
-      "https://ice4.somafm.com/indiepop-128-mp3"
+      "https://kexp.streamguys1.com/kexp160.aac",
+      "https://kexp.streamguys1.com/kexp64.aac"
     ],
     // where the radio reads the song that's playing
-    nowPlaying: { from: "somafm", channel: "indiepop" },
-    city: "San Francisco",
+    nowPlaying: { from: "kexp" },
+    city: "Seattle",
     timeZone: "America/Los_Angeles",
     colors: ["#F2A07B", "#4C9C9A"],
-    art: { word: "Indie Pop", num: "Rocks!", place: "SomaFM" },
-    artwork: "assets/art-indiepop.png",
+    art: { word: "KEXP", num: "90.3", place: "Seattle" },
+    artwork: "assets/art-kexp.png",
     backdrop: ["#B4623F", "#2F7472"],
     description:
-      "Jangly guitars, bedroom pop and indie favorites, old and new. The closest live match to Daydream.",
-    source: "Live stream from SomaFM, listener-supported with no ads.",
-    link: "https://somafm.com/indiepop/",
-    linkLabel: "Open on SomaFM",
+      "Seattle\u2019s listener-supported station: indie, alternative and new music, picked and introduced by real DJs. Wider-ranging than Daydream, and it keeps going with the screen off.",
+    source: "Live stream from KEXP.",
+    link: "https://www.kexp.org/",
+    linkLabel: "Open KEXP",
     errorText:
-      "Indie Pop Rocks! isn\u2019t reaching this browser. Check your connection, then try again."
+      "KEXP isn\u2019t reaching this browser. Check your connection, then try again."
   },
   {
-    id: "u80s",
+    id: "awesome80s",
     group: "Live radio",
-    name: "Underground 80s",
+    name: "Awesome 80s",
     short: "80s",
-    mark: "Underground 80s",
     numeral: "97.1",
     dial: 97.1,
-    tagline: "Synth pop and new wave",
+    tagline: "The big hits of the \u201980s",
     kind: "stream",
-    streams: [
-      "https://ice2.somafm.com/u80s-128-aac",
-      "https://ice1.somafm.com/u80s-128-mp3",
-      "https://ice4.somafm.com/u80s-128-mp3"
-    ],
-    nowPlaying: { from: "somafm", channel: "u80s" },
-    city: "San Francisco",
-    timeZone: "America/Los_Angeles",
+    streams: ["https://listen.181fm.com/181-awesome80s_128k.mp3"],
+    city: "181.FM",
     colors: ["#D84BD1", "#2AA7C9"],
-    art: { word: "Underground", num: "80s", place: "SomaFM" },
-    artwork: "assets/art-u80s.png",
+    art: { word: "Awesome", num: "80s", place: "181.FM", size: 17 },
+    artwork: "assets/art-awesome80s.png",
     backdrop: ["#8E2C8A", "#1D6F86"],
     description:
-      "Early-\u201980s synth pop and new wave, mostly from the UK. A live stand-in for Flash FM and Vice City FM.",
-    source: "Live stream from SomaFM, listener-supported with no ads.",
-    link: "https://somafm.com/u80s/",
-    linkLabel: "Open on SomaFM",
+      "Pop, new wave and rock hits from the \u201980s, around the clock. A live stand-in for Flash FM and Vice City FM.",
+    source: "Live stream from 181.FM, free with short ad breaks.",
+    link: "https://www.181.fm/",
+    linkLabel: "Open 181.FM",
     errorText:
-      "Underground 80s isn\u2019t reaching this browser. Check your connection, then try again."
+      "Awesome 80s isn\u2019t reaching this browser. Check your connection, then try again."
   },
   {
     id: "rprock",
@@ -358,7 +348,6 @@ window.DIAL_STATIONS = [
       "https://stream.radioparadise.com/rock-320",
       "https://stream.radioparadise.com/rock-128"
     ],
-    nowPlaying: { from: "radioparadise", chan: 2 },
     city: "Eureka, California",
     timeZone: "America/Los_Angeles",
     colors: ["#C2412F", "#2E2E33"],
@@ -374,33 +363,28 @@ window.DIAL_STATIONS = [
       "Radio Paradise isn\u2019t reaching this browser. Check your connection, then try again."
   },
   {
-    id: "bootliquor",
+    id: "highway181",
     group: "Live radio",
-    name: "Boot Liquor",
-    short: "Boot Liquor",
-    numeral: "91.6",
-    dial: 91.6,
-    tagline: "Americana and alt-country",
+    name: "Highway 181",
+    short: "Hwy 181",
+    mark: "Highway 181",
+    numeral: "105.4",
+    dial: 105.4,
+    tagline: "Classic country",
     kind: "stream",
-    streams: [
-      "https://ice2.somafm.com/bootliquor-128-aac",
-      "https://ice1.somafm.com/bootliquor-128-mp3",
-      "https://ice1.somafm.com/bootliquor-320-mp3"
-    ],
-    nowPlaying: { from: "somafm", channel: "bootliquor" },
-    city: "San Francisco",
-    timeZone: "America/Los_Angeles",
+    streams: ["https://listen.181fm.com/181-highway_128k.mp3"],
+    city: "181.FM",
     colors: ["#D19A4C", "#6E3F27"],
-    art: { word: "Boot Liquor", num: "", place: "SomaFM" },
-    artwork: "assets/art-bootliquor.png",
+    art: { word: "Highway", num: "181", place: "181.FM" },
+    artwork: "assets/art-highway181.png",
     backdrop: ["#8C5A1E", "#5C3020"],
     description:
-      "Americana, alt-country and roots music. The live answer to Back Country Radio.",
-    source: "Live stream from SomaFM, listener-supported with no ads.",
-    link: "https://somafm.com/bootliquor/",
-    linkLabel: "Open on SomaFM",
+      "Classic country from the likes of Merle Haggard and Randy Travis. The live answer to Back Country Radio.",
+    source: "Live stream from 181.FM, free with short ad breaks.",
+    link: "https://www.181.fm/",
+    linkLabel: "Open 181.FM",
     errorText:
-      "Boot Liquor isn\u2019t reaching this browser. Check your connection, then try again."
+      "Highway 181 isn\u2019t reaching this browser. Check your connection, then try again."
   },
   {
     id: "magic",

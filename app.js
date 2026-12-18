@@ -81,7 +81,7 @@
     const theme = s.theme ? ` art--${esc(s.theme)}` : " art--plain";
     const word = String(a.word ?? s.short ?? s.name);
     // shrink long names so they fit the tile
-    const ws = Math.min(21, 140 / Math.max(word.length, 1)).toFixed(2);
+    const ws = (a.size || Math.min(21, 140 / Math.max(word.length, 1))).toFixed(2);
     let style = `--ws:${ws}cqmin;`;
     if (!s.theme && s.colors) style += `--a:${esc(s.colors[0])};--b:${esc(s.colors[1])};`;
     const num = a.num ?? s.numeral ?? "";
@@ -475,17 +475,14 @@
       .finally(() => clearTimeout(timer));
   }
 
+  // Each reader returns the song, an empty title while a DJ is talking, or null.
   const npReaders = {
-    async somafm(cfg) {
-      const d = await fetchJSON(`https://api.somafm.com/songs/${encodeURIComponent(cfg.channel)}.json`);
-      const t = d && Array.isArray(d.songs) ? d.songs[0] : null;
-      return t && t.title ? { title: t.title, artist: t.artist || "", album: t.album || "", art: httpsOnly(t.albumArt) } : null;
-    },
-    async radioparadise(cfg) {
-      const d = await fetchJSON(`https://api.radioparadise.com/api/now_playing?chan=${encodeURIComponent(cfg.chan || 0)}`);
-      return d && d.title
-        ? { title: d.title, artist: d.artist || "", album: d.album || "", art: httpsOnly(d.cover_med || d.cover) }
-        : null;
+    async kexp() {
+      const d = await fetchJSON("https://api.kexp.org/v2/plays/?format=json&limit=1");
+      const t = d && Array.isArray(d.results) ? d.results[0] : null;
+      if (!t) return null;
+      if (t.play_type !== "trackplay" || !t.song) return { title: "", artist: "", album: "", art: "" };
+      return { title: t.song, artist: t.artist || "", album: t.album || "", art: httpsOnly(t.image_uri || t.thumbnail_uri) };
     }
   };
 
@@ -499,7 +496,7 @@
       const t = await read(s.nowPlaying);
       npMisses[s.id] = 0;
       if (!t || state.active !== s.id || state.status[s.id] !== "playing") return;
-      const id = `${t.artist}\u2014${t.title}`;
+      const id = t.title ? `${t.artist}\u2014${t.title}` : "";
       const changed = id !== state.track.id;
       if (changed) {
         state.track = { id, title: t.title, artist: t.artist, album: t.album, art: t.art };

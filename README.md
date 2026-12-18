@@ -9,17 +9,17 @@ A web radio with fourteen stations on one FM dial. Drag the dial to tune, with s
 | 3 | Flash FM | 92.7 | A fan-made YouTube playlist of the GTA VI station, 84 songs | Stops |
 | 4 | Vice City FM | 100.5 | A fan-made YouTube playlist of the GTA VI station, 70 songs | Stops |
 | 5 | V-Rock | 94.3 | A fan-made YouTube playlist of the GTA VI station, 70 songs | Stops |
-| 6 | Back Country Radio | 90.5 | A fan-made YouTube playlist of the GTA VI country station, 24 songs | Stops |
+| 6 | Back Country Radio | 91.6 | A fan-made YouTube playlist of the GTA VI country station, 24 songs | Stops |
 | 7 | Radio Mirror Park | 88.9 (its frequency in GTA V) | A fan-made YouTube playlist of the GTA V station's songs | Stops |
 | 8 | Daydream | 104.1 | A never-ending flow: starts from Her's, Far Caspian and Cold Roses, then follows YouTube's Mix of related songs, avoiding repeats | Stops |
 | 9 | BAGeL Radio | 102.5 | The live stream of BAGeL Radio, hand-picked alternative rock, 24/7 | Keeps playing |
-| 10 | Indie Pop Rocks! | 105.4 | SomaFM's live indie pop channel | Keeps playing |
-| 11 | Underground 80s | 97.1 | SomaFM's live early-'80s synth pop and new wave channel | Keeps playing |
+| 10 | KEXP 90.3 | 90.3 (its real frequency) | KEXP Seattle's live stream: indie, alternative and new music, with DJs | Keeps playing |
+| 11 | Awesome 80s | 97.1 | 181.FM's live '80s hits channel | Keeps playing |
 | 12 | Radio Paradise Rock Mix | 99.4 | Radio Paradise's live classic and modern rock mix | Keeps playing |
-| 13 | Boot Liquor | 91.6 | SomaFM's live Americana and alt-country channel | Keeps playing |
+| 13 | Highway 181 | 105.4 | 181.FM's live classic country channel | Keeps playing |
 | 14 | Magic 106.7 | 106.7 | The live Audacy stream of WMJX Boston (US connections only) | Keeps playing |
 
-The live stations sit next to the YouTube stations they stand in for: Boot Liquor beside Back Country, Underground 80s and Radio Paradise among the Vice City stations, Indie Pop Rocks! beside Daydream.
+Awesome 80s and Radio Paradise sit among the Vice City stations they stand in for. Every live station here was checked to play from India; SomaFM was tried first but refuses connections from there.
 
 The YouTube stations read their playlists' song lists, shuffle them, and join part-way through a song, like tuning in. One player plays all of them, and it picks every song by its exact ID, so a station only ever plays its own songs. If a playlist stops working, the station switches to a backup playlist on its own. Song lists are remembered in the browser for three days.
 
@@ -49,10 +49,10 @@ It's plain HTML, CSS and JavaScript with no build step, so it runs as-is on GitH
 - **Magic 106.7 only plays on US connections.** Audacy limits the stream to US listeners. Elsewhere the radio says so and links to the station's own page.
 - **The GTA stations use fan-made playlists.** Rockstar doesn't publish its station playlists on YouTube, so these are put together by fans from the artists' own uploads. If a song is removed or can't be played on other sites, the radio skips it.
 - **On an iPhone, tap the artwork once.** iPhones only let YouTube start playing from a tap on the YouTube player itself. The first time you tune to a YouTube station, the radio shows the song's artwork with YouTube's play button and says "Tap to start". After that one tap, every station and song plays on its own for the rest of the visit.
-- **Listening with the screen off.** The live stations (BAGeL Radio, Indie Pop Rocks!, Underground 80s, Radio Paradise Rock Mix, Boot Liquor and Magic) keep playing when you lock your phone or switch apps, with play, pause and skip on the lock screen. Skipping from the lock screen moves between live stations only. The YouTube stations stop when the screen locks: YouTube only allows background play in its own app, with YouTube Premium.
+- **Listening with the screen off.** The live stations (BAGeL Radio, KEXP, Awesome 80s, Radio Paradise Rock Mix, Highway 181 and Magic) keep playing when you lock your phone or switch apps, with play, pause and skip on the lock screen. Skipping from the lock screen moves between live stations only. The YouTube stations stop when the screen locks: YouTube only allows background play in its own app, with YouTube Premium.
 - **On iPhone, open Dial in Safari to listen in your pocket.** iPhone stops the sound of apps added to the Home Screen as soon as you leave them, so the screen-off listening above works in a Safari tab, not from a Home Screen icon. If you added Dial to your Home Screen, you can delete the icon and add it again with **Open as Web App** turned off, so the icon opens Dial in Safari.
-- **Songs on the live stations.** SomaFM and Radio Paradise publish the song they're playing, and the radio shows it (Radio Paradise also shares the album cover, which appears on the screen and colors the page). With the phone locked, the lock screen shows the station's name instead, because the page may be asleep and can't promise the song is still current.
-- **The page color.** For YouTube stations, colors come from each song's thumbnail. If the browser can't read the thumbnail directly, it asks images.weserv.nl, a free image service, for a small copy. You can turn that off by setting `COLOR_PROXY = ""` near the top of `app.js`. For Radio Paradise, colors come from the album cover it shares. The other live stations don't share covers, so while they play the page uses the station's own colors (`backdrop` in `stations.js`).
+- **Songs on the live stations.** KEXP publishes the song it's playing along with the album cover, so the radio shows both and the page takes the cover's color. While a DJ is talking, it shows the station instead. The other live stations don't let other sites read their song info, so they show the station. With the phone locked, the lock screen shows the station's name, because the page may be asleep and can't promise the song is still current.
+- **The page color.** For YouTube stations, colors come from each song's thumbnail. If the browser can't read the thumbnail directly, it asks images.weserv.nl, a free image service, for a small copy. You can turn that off by setting `COLOR_PROXY = ""` near the top of `app.js`. For KEXP, colors come from the album cover it shares. The other live stations don't share covers, so while they play the page uses the station's own colors (`backdrop` in `stations.js`).
 - **Magic's on-air names** come from the station's published weekday lineup, shown in Boston time. Edit `schedule` in `stations.js` if it changes.
 
 ## Add or change a station
@@ -79,7 +79,7 @@ Everything lives in `stations.js`. Copy one of the entries and change the detail
 }
 ```
 
-For a SomaFM or Radio Paradise station, add `nowPlaying: { from: "somafm", channel: "groovesalad" }` or `nowPlaying: { from: "radioparadise", chan: 0 }` to show the current song.
+For KEXP, `nowPlaying: { from: "kexp" }` shows the current song. Before adding a live station, check its stream plays from where you listen: some stations block certain countries.
 
 For a YouTube station use `kind: "youtube"`, `playlist: "PL…"` (the part after `list=` in the playlist's address), and `trackCount` (roughly how many songs it has). Add `fallbackPlaylist` if you have a second playlist to fall back on.
 
@@ -87,7 +87,7 @@ To mix several playlists into one station, use `sources` instead of `playlist`. 
 
 **Endless stations.** Daydream uses `flow` instead: a list of artists, each with a few song IDs (`videos`, the part after `watch?v=` in a YouTube link) and/or album `playlists`. The station starts with a song by one of them, then plays songs from YouTube's Mix (its endless chain of related songs) built from that song. It starts a fresh Mix every few songs (`songsPerMix`), and every few songs (`artistEvery`) it comes back to one of your artists so it doesn't drift off. Songs you've heard are remembered in your browser and skipped for two weeks. To change the station's sound, add or swap artists in its `flow`. If YouTube ever stops serving Mixes to embedded players, the station keeps going on your artists' own songs.
 
-**After you change `app.js`, `styles.css` or `stations.js`,** bump the `?v=` number on its line in `index.html` (for example `?v=5` to `?v=6`). Phones keep old copies of these files, and the new number makes them fetch the new one.
+**After you change `app.js`, `styles.css` or `stations.js`,** bump the `?v=` number on its line in `index.html` (for example `?v=6` to `?v=7`). Phones keep old copies of these files, and the new number makes them fetch the new one.
 
 ## Files
 
@@ -99,4 +99,4 @@ stations.js       the station list (edit this one)
 assets/           icon, station artwork, and the Inter font for non-Apple devices
 ```
 
-Dial is an unofficial player for personal listening. It doesn't host any audio: it plays streams and playlists from their owners. Magic 106.7 is an Audacy station. BAGeL Radio, SomaFM and Radio Paradise are independent, listener-supported stations. Grand Theft Auto VI, Grand Theft Auto V and their music belong to Rockstar Games and the artists.
+Dial is an unofficial player for personal listening. It doesn't host any audio: it plays streams and playlists from their owners. Magic 106.7 is an Audacy station. BAGeL Radio, KEXP and Radio Paradise are listener-supported stations, and 181.FM is a free internet radio network. Grand Theft Auto VI, Grand Theft Auto V and their music belong to Rockstar Games and the artists.
