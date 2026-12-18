@@ -1,4 +1,4 @@
-/* Dial — a small radio. No build step, no dependencies. */
+/* Dial — a web radio. No build step, no dependencies. */
 (() => {
   "use strict";
 
@@ -8,6 +8,7 @@
   const MIN = 88, MAX = 108;
   const LOCK = 0.35;                  // MHz either side of a station where it comes in
   const SLEEP_STEPS = [0, 15, 30, 60, 90];
+  const MAX_PLAYERS = 4;              // YouTube players kept warm at once
   // Used only if YouTube's thumbnail server won't let the page read colors directly.
   // Set to "" to turn it off; the page then falls back to each station's own colors.
   const COLOR_PROXY = "https://images.weserv.nl/?w=96&url=";
@@ -18,6 +19,7 @@
   const byId = id => STATIONS.find(s => s.id === id);
   const byDial = STATIONS.slice().sort((a, b) => a.dial - b.dial);
   const esc = str => String(str ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const pct = f => ((f - MIN) / (MAX - MIN)) * 100;
 
   /* ───────── saved settings ───────── */
 
@@ -57,7 +59,7 @@
   /* ───────── elements ───────── */
 
   const el = {
-    device: $("#device"), screen: $("#screen"), ytLayer: $("#ytLayer"), hint: $("#screenHint"),
+    device: $("#device"), screen: $("#screen"), hint: $("#screenHint"),
     numeral: $("#numeral"), statusText: $("#statusText"), name: $("#stationName"), tagline: $("#tagline"),
     nowLabel: $("#nowLabel"), nowTitle: $("#nowTitle"), nowSub: $("#nowSub"),
     alert: $("#alert"), alertText: $("#alertText"), alertLink: $("#alertLink"), retry: $("#retry"),
@@ -73,11 +75,15 @@
   function artHTML(s) {
     const a = s.art || {};
     const theme = s.theme ? ` art--${esc(s.theme)}` : " art--plain";
-    const style = !s.theme && s.colors ? ` style="--a:${esc(s.colors[0])};--b:${esc(s.colors[1])}"` : "";
-    const word = a.word ?? s.short ?? s.name;
-    return `<div class="art${theme}"${style} aria-hidden="true"><div class="art-text">` +
+    const word = String(a.word ?? s.short ?? s.name);
+    // shrink long names so they fit the tile
+    const ws = Math.min(21, 140 / Math.max(word.length, 1)).toFixed(2);
+    let style = `--ws:${ws}cqmin;`;
+    if (!s.theme && s.colors) style += `--a:${esc(s.colors[0])};--b:${esc(s.colors[1])};`;
+    const num = a.num ?? s.numeral ?? "";
+    return `<div class="art${theme}" style="${style}" aria-hidden="true"><div class="art-text">` +
       `<span class="art-word" data-text="${esc(word)}">${esc(word)}</span>` +
-      `<span class="art-num">${esc(a.num ?? s.numeral ?? "")}</span>` +
+      (num ? `<span class="art-num">${esc(num)}</span>` : "") +
       `<span class="art-place">${esc(a.place ?? s.tagline ?? "")}</span>` +
       `</div></div>`;
   }
@@ -92,6 +98,7 @@
     covers[s.id] = c;
   });
 
+  const keyFor = i => (i < 9 ? String(i + 1) : i === 9 ? "0" : "");
   const presetBtns = {};
   STATIONS.forEach((s, i) => {
     const b = document.createElement("button");
@@ -100,7 +107,7 @@
     b.dataset.id = s.id;
     b.setAttribute("aria-pressed", "false");
     b.setAttribute("aria-label", `Preset ${i + 1}, ${s.name}`);
-    b.innerHTML = `<span class="preset-num" aria-hidden="true">${i + 1}</span><span aria-hidden="true">${esc(s.short || s.name)}</span>`;
+    b.innerHTML = `<span class="preset-num" aria-hidden="true">${keyFor(i) || i + 1}</span><span class="preset-name" aria-hidden="true">${esc(s.short || s.name)}</span>`;
     b.addEventListener("click", () => tuneTo(s.id));
     el.presets.appendChild(b);
     presetBtns[s.id] = b;
@@ -108,23 +115,38 @@
 
   const markerEls = {};
   STATIONS.forEach(s => {
-    const m = document.createElement("span");
-    m.className = "marker";
-    m.textContent = s.short || s.name;
-    m.style.left = `${pct(s.dial)}%`;
-    el.markers.appendChild(m);
-    markerEls[s.id] = m;
+    const dot = document.createElement("i");
+    dot.className = "marker-dot";
+    dot.style.left = `${pct(s.dial)}%`;
+    const label = document.createElement("span");
+    label.className = "marker";
+    label.textContent = s.mark || s.short || s.name;
+    label.style.left = `${pct(s.dial)}%`;
+    el.markers.appendChild(dot);
+    el.markers.appendChild(label);
+    markerEls[s.id] = { dot, label };
   });
 
   const cards = {};
+  const groups = [];
   STATIONS.forEach(s => {
+    const name = s.group || "Stations";
+    let g = groups.find(x => x.name === name);
+    if (!g) {
+      const section = document.createElement("section");
+      section.className = "station-group";
+      section.innerHTML = `<h3>${esc(name)}</h3><div class="station-grid"></div>`;
+      el.list.appendChild(section);
+      g = { name, grid: $(".station-grid", section) };
+      groups.push(g);
+    }
     const card = document.createElement("article");
     card.className = "card";
     card.dataset.id = s.id;
     card.innerHTML =
       `<div class="card-art">${artHTML(s)}</div>` +
       `<div class="card-body">` +
-      `<h3>${esc(s.name)}</h3>` +
+      `<h4>${esc(s.name)}</h4>` +
       `<p class="card-desc">${esc(s.description || "")}</p>` +
       `<p class="card-source">${esc(s.source || "")}</p>` +
       `<button type="button" class="pill"><span class="eq" aria-hidden="true"><i></i><i></i><i></i></span><span class="pill-label">Tune in</span></button>` +
@@ -132,13 +154,14 @@
     const btn = $(".pill", card);
     btn.addEventListener("click", () => {
       if (isPlaying(s.id)) togglePower(false);
-      else tuneTo(s.id);
+      else {
+        tuneTo(s.id);
+        el.device.scrollIntoView({ behavior: reduceMotion.matches ? "auto" : "smooth", block: "nearest" });
+      }
     });
-    el.list.appendChild(card);
+    g.grid.appendChild(card);
     cards[s.id] = { card, btn, label: $(".pill-label", card) };
   });
-
-  function pct(f) { return ((f - MIN) / (MAX - MIN)) * 100; }
 
   /* dial ticks, drawn to the exact pixel width so they stay crisp */
   function drawScale() {
@@ -172,7 +195,35 @@
         svg.appendChild(t);
       }
     }
+    lastLayoutKey = "";
+    layoutMarkers(tunedNow);
     placeNeedle();
+  }
+
+  // Station names over the dial: two rows, the tuned station first, and any
+  // that would overlap are left as a dot until there's room.
+  let lastLayoutKey = "", tunedNow = null;
+  function layoutMarkers(tunedId = null) {
+    tunedNow = tunedId;
+    const w = el.scale.clientWidth;
+    if (!w) return;
+    const key = `${w}|${tunedId}`;
+    if (key === lastLayoutKey) return;
+    lastLayoutKey = key;
+    const rows = [[], []];
+    const order = byDial.slice().sort((a, b) => (b.id === tunedId) - (a.id === tunedId));
+    for (const s of order) {
+      const m = markerEls[s.id];
+      const lw = m.label.offsetWidth;
+      const x = (pct(s.dial) / 100) * w;
+      const a = x - lw / 2 - 5, b = x + lw / 2 + 5;
+      let row = -1;
+      for (let r = 0; r < rows.length; r++) {
+        if (rows[r].every(([p, q]) => b <= p || a >= q)) { rows[r].push([a, b]); row = r; break; }
+      }
+      m.label.dataset.row = String(Math.max(row, 0));
+      m.label.classList.toggle("is-hidden", row < 0);
+    }
   }
 
   function placeNeedle() {
@@ -365,143 +416,192 @@
     if (s) streamEngine.connect(s);
   });
 
-  /* ───────── engine: YouTube playlists ───────── */
+  /* ───────── engine: YouTube playlists ─────────
+     Every YouTube station gets a player of its own, loaded with its own
+     playlist, so one station can never end up playing another's songs. */
 
-  let yt = null, ytReady = false, ytFailed = false, ytList = null, ytErrors = 0, ytVol = -1;
-  let ytTapTimer = 0, ytApiTimer = 0, ytStallTimer = 0, ytPoll = 0;
-  const ytStarted = {};
+  let ytApiReady = false, ytApiFailed = false, ytApiLoading = false, ytPoll = 0;
+  const ytPlayers = {};          // station id -> { player, layer, ready, started, errors, vol, used }
   const usingFallback = {};
 
   const playlistFor = s => (usingFallback[s.id] && s.fallbackPlaylist ? s.fallbackPlaylist : s.playlist);
 
-  function loadYouTube() {
-    const first = STATIONS.find(s => s.kind === "youtube");
-    if (!first) return;
+  function loadYouTubeAPI() {
+    if (ytApiLoading || ytApiReady || !STATIONS.some(s => s.kind === "youtube")) return;
+    ytApiLoading = true;
+    ytApiFailed = false;
     window.onYouTubeIframeAPIReady = () => {
-      try {
-        const vars = {
-          listType: "playlist", list: first.playlist, autoplay: 0, controls: 0, disablekb: 1,
-          fs: 0, iv_load_policy: 3, playsinline: 1, rel: 0
-        };
-        if (/^https?:$/.test(location.protocol)) vars.origin = location.origin;
-        yt = new window.YT.Player("yt", {
-          width: "100%", height: "100%", playerVars: vars,
-          events: { onReady: ytOnReady, onStateChange: ytOnState, onError: ytOnError }
-        });
-        ytList = first.playlist;
-      } catch (e) { ytBroken(); }
+      ytApiReady = true;
+      ytApiLoading = false;
+      const s = state.active && byId(state.active);
+      if (s && s.kind === "youtube" && state.status[s.id] === "connecting") ytEngine.start(s);
     };
     const tag = document.createElement("script");
     tag.src = "https://www.youtube.com/iframe_api";
     tag.async = true;
-    tag.onerror = ytBroken;
+    tag.onerror = () => {
+      ytApiLoading = false;
+      ytApiFailed = true;
+      const s = state.active && byId(state.active);
+      if (s && s.kind === "youtube") { setStatus(s.id, "error"); update(); }
+    };
     document.head.appendChild(tag);
   }
 
-  function ytBroken() {
-    ytFailed = true;
-    const s = state.active && byId(state.active);
-    if (s && s.kind === "youtube") { setStatus(s.id, "error"); update(); }
+  function destroyPlayer(id) {
+    const rec = ytPlayers[id];
+    if (!rec) return;
+    try { rec.player.destroy(); } catch (e) { /* ignore */ }
+    rec.layer.remove();
+    delete ytPlayers[id];
   }
 
-  function ytOnReady() {
-    ytReady = true;
+  function createPlayer(s) {
+    // keep only a few players around; drop the least recently used idle one
+    const ids = Object.keys(ytPlayers).filter(id => id !== state.active);
+    if (Object.keys(ytPlayers).length >= MAX_PLAYERS && ids.length) {
+      ids.sort((a, b) => ytPlayers[a].used - ytPlayers[b].used);
+      destroyPlayer(ids[0]);
+    }
+    const layer = document.createElement("div");
+    layer.className = "yt-layer";
+    layer.dataset.id = s.id;
+    const host = document.createElement("div");
+    layer.appendChild(host);
+    el.screen.insertBefore(layer, el.screen.firstChild);
+    const list = playlistFor(s);
+    const rec = { layer, list, ready: false, started: false, errors: 0, vol: -1, used: Date.now(), timers: {} };
+    ytPlayers[s.id] = rec;
+    const vars = {
+      listType: "playlist", list, autoplay: 0, controls: 0, disablekb: 1,
+      fs: 0, iv_load_policy: 3, playsinline: 1, rel: 0
+    };
+    if (/^https?:$/.test(location.protocol)) vars.origin = location.origin;
     try {
-      const f = yt.getIframe();
-      f.title = "Radio player";
-      f.setAttribute("allow", "autoplay; encrypted-media");
-    } catch (e) { /* ignore */ }
-    const s = state.active && byId(state.active);
-    if (s && s.kind === "youtube" && state.status[s.id] === "connecting") ytEngine.go(s);
+      rec.player = new window.YT.Player(host, {
+        width: "100%", height: "100%", playerVars: vars,
+        events: {
+          onReady: () => {
+            rec.ready = true;
+            try {
+              const f = rec.player.getIframe();
+              f.title = `${s.name} player`;
+              f.setAttribute("allow", "autoplay; encrypted-media");
+            } catch (e) { /* ignore */ }
+            if (state.active === s.id && state.status[s.id] === "connecting") ytEngine.go(s);
+          },
+          onStateChange: e => ytOnState(s, e),
+          onError: () => ytOnError(s)
+        }
+      });
+    } catch (e) {
+      destroyPlayer(s.id);
+      setStatus(s.id, "error");
+    }
+    return rec;
   }
 
-  // The current playlist won't play: try the station's backup playlist, or give up.
+  // This station's playlist won't play: try its backup playlist, or give up.
   function ytGiveUp(s) {
+    if (state.active !== s.id) return;
     if (s.fallbackPlaylist && !usingFallback[s.id]) {
       usingFallback[s.id] = true;
-      ytStarted[s.id] = null;
-      ytErrors = 0;
+      destroyPlayer(s.id);
       setStatus(s.id, "connecting");
-      ytEngine.go(s);
+      ytEngine.start(s);
     } else {
+      const rec = ytPlayers[s.id];
+      if (rec) { try { rec.player.pauseVideo(); } catch (e) { /* ignore */ } }
       setStatus(s.id, "error");
-      try { yt.pauseVideo(); } catch (e) { /* ignore */ }
     }
     update();
   }
 
+  function clearYtTimers(rec) {
+    if (!rec) return;
+    Object.values(rec.timers).forEach(t => clearTimeout(t));
+    rec.timers = {};
+  }
+
+  let apiTimer = 0;
   const ytEngine = {
     start(s) {
       setStatus(s.id, "connecting");
-      ytErrors = 0;
-      if (ytFailed) { setStatus(s.id, "error"); return; }
-      if (!ytReady) {
-        clearTimeout(ytApiTimer);
-        ytApiTimer = setTimeout(() => {
-          if (!ytReady && state.active === s.id) { setStatus(s.id, "error"); update(); }
+      if (ytApiFailed) { setStatus(s.id, "error"); return; }
+      if (!ytApiReady) {
+        loadYouTubeAPI();
+        clearTimeout(apiTimer);
+        apiTimer = setTimeout(() => {
+          if (!ytApiReady && state.active === s.id) { setStatus(s.id, "error"); update(); }
         }, 20000);
         return;
       }
-      this.go(s);
+      let rec = ytPlayers[s.id];
+      if (!rec) rec = createPlayer(s);
+      if (rec && rec.ready) this.go(s);
     },
     go(s) {
-      const list = playlistFor(s);
+      const rec = ytPlayers[s.id];
+      if (!rec || !rec.ready) return;
+      rec.used = Date.now();
+      rec.errors = 0;
       try {
-        yt.unMute();
-        yt.setVolume(0); ytVol = 0;
-        if (!ytStarted[s.id] || ytList !== list) {
+        rec.player.unMute();
+        rec.player.setVolume(0); rec.vol = 0;
+        if (!rec.started) {
           // tune in somewhere random, part-way into a song
-          const known = ytList === list && yt.getPlaylist ? yt.getPlaylist() : null;
+          const known = rec.player.getPlaylist ? rec.player.getPlaylist() : null;
           const n = (known && known.length) || s.trackCount || 20;
-          yt.loadPlaylist({
-            list, listType: "playlist",
+          rec.player.loadPlaylist({
+            list: rec.list, listType: "playlist",
             index: Math.floor(Math.random() * n),
             startSeconds: 20 + Math.floor(Math.random() * 50)
           });
-          ytList = list;
-          ytStarted[s.id] = "loading";
+          rec.started = "loading";
         } else {
-          yt.playVideo();
+          rec.player.playVideo();
         }
       } catch (e) { setStatus(s.id, "error"); return; }
-      clearTimeout(ytTapTimer);
-      ytTapTimer = setTimeout(() => {
+      clearYtTimers(rec);
+      rec.timers.tap = setTimeout(() => {
         if (state.active === s.id && state.status[s.id] === "connecting") { state.needsTap = true; render(); }
       }, 4000);
-      clearTimeout(ytStallTimer);
-      ytStallTimer = setTimeout(() => {
+      rec.timers.stall = setTimeout(() => {
         if (state.active === s.id && state.status[s.id] === "connecting" && !state.needsTap) ytGiveUp(s);
       }, 25000);
     },
     stop(s) {
-      clearTimeout(ytTapTimer);
-      clearTimeout(ytApiTimer);
-      clearTimeout(ytStallTimer);
+      clearTimeout(apiTimer);
       clearInterval(ytPoll);
+      const rec = ytPlayers[s.id];
       setStatus(s.id, "idle");
-      if (ytReady) { try { yt.pauseVideo(); } catch (e) { /* ignore */ } }
+      if (rec) {
+        clearYtTimers(rec);
+        rec.used = Date.now();
+        if (rec.ready) { try { rec.player.pauseVideo(); } catch (e) { /* ignore */ } }
+      }
     },
-    volume(v) {
-      if (!ytReady) return;
+    volume(v, s) {
+      const rec = s && ytPlayers[s.id];
+      if (!rec || !rec.ready) return;
       const n = Math.round(clamp(v, 0, 1) * 100);
-      if (n !== ytVol) { ytVol = n; try { yt.setVolume(n); } catch (e) { /* ignore */ } }
+      if (n !== rec.vol) { rec.vol = n; try { rec.player.setVolume(n); } catch (e) { /* ignore */ } }
     }
   };
 
-  function ytOnState(e) {
+  function ytOnState(s, e) {
     const YTS = window.YT && window.YT.PlayerState;
-    if (!YTS) return;
-    const s = state.active && byId(state.active);
-    const mine = s && s.kind === "youtube";
+    const rec = ytPlayers[s.id];
+    if (!YTS || !rec) return;
+    const mine = state.active === s.id;
     if (e.data === YTS.PLAYING) {
-      if (!mine || !state.power) { try { yt.pauseVideo(); } catch (err) { /* ignore */ } return; }
-      ytErrors = 0;
+      if (!mine || !state.power) { try { rec.player.pauseVideo(); } catch (err) { /* ignore */ } return; }
+      rec.errors = 0;
       state.needsTap = false;
-      clearTimeout(ytTapTimer);
-      clearTimeout(ytStallTimer);
-      if (ytStarted[s.id] === "loading") {
-        ytStarted[s.id] = "on";
-        try { yt.setShuffle(true); yt.setLoop(true); } catch (err) { /* ignore */ }
+      clearYtTimers(rec);
+      if (rec.started === "loading") {
+        rec.started = "on";
+        try { rec.player.setShuffle(true); rec.player.setLoop(true); } catch (err) { /* ignore */ }
       }
       readTrack();
       clearInterval(ytPoll);
@@ -514,20 +614,20 @@
     }
   }
 
-  function ytOnError() {
-    ytErrors++;
-    const s = state.active && byId(state.active);
-    if (ytErrors > 6) {
-      if (s && s.kind === "youtube") ytGiveUp(s);
-      return;
-    }
-    try { yt.nextVideo(); } catch (e) { /* ignore */ }   // skip songs that can't be embedded
+  function ytOnError(s) {
+    const rec = ytPlayers[s.id];
+    if (!rec || state.active !== s.id) return;
+    rec.errors++;
+    if (rec.errors > 6) { ytGiveUp(s); return; }
+    try { rec.player.nextVideo(); } catch (e) { /* ignore */ }   // skip songs that can't be embedded
   }
 
   function readTrack() {
-    if (!ytReady) return;
+    const s = state.active && byId(state.active);
+    const rec = s && ytPlayers[s.id];
+    if (!rec || !rec.ready) return;
     try {
-      const d = yt.getVideoData() || {};
+      const d = rec.player.getVideoData() || {};
       if (d.video_id && d.video_id !== state.track.id) {
         state.track = {
           id: d.video_id,
@@ -674,7 +774,7 @@
   }
 
   const stationPalette = s => {
-    const [a, b] = s.backdrop || ["#3A3A3C", "#1C1C1E"];
+    const [a, b] = s.backdrop || s.colors || ["#3A3A3C", "#1C1C1E"];
     return paletteFrom(hexRgb(a), hexRgb(b));
   };
 
@@ -742,9 +842,9 @@
     if (prev) engineFor(prev).stop(prev);
     state.active = id || null;
     state.needsTap = false;
+    state.track = { id: "", title: "", artist: "" };
     if (id) {
       const s = byId(id);
-      if (s.kind === "youtube") state.track = { id: "", title: "", artist: "" };
       engineFor(s).start(s);
     }
   }
@@ -799,7 +899,10 @@
         hiss = 1;
       }
     }
-    if (state.active) engineFor(byId(state.active)).volume(volCurve(state.volume) * music);
+    if (state.active) {
+      const s = byId(state.active);
+      engineFor(s).volume(volCurve(state.volume) * music, s);
+    }
     setStatic(hiss);
   }
 
@@ -879,12 +982,12 @@
     if (!id) return;
     ensureAudio();
     const s = byId(id);
+    setActive(null);
     if (s.kind === "youtube") {
       usingFallback[id] = false;
-      ytStarted[id] = null;
-      if (ytFailed) { ytFailed = false; if (!window.YT) loadYouTube(); }
+      destroyPlayer(id);
+      if (ytApiFailed) ytApiFailed = false;
     }
-    setActive(null);
     update();
   }
 
@@ -992,13 +1095,14 @@
     if ((e.key === " " || e.code === "Space") && !typing && !onControl) {
       e.preventDefault();
       togglePower();
-    } else if (/^[1-9]$/.test(e.key) && !typing) {
-      const s = STATIONS[Number(e.key) - 1];
+    } else if (/^[0-9]$/.test(e.key) && !typing) {
+      const i = e.key === "0" ? 9 : Number(e.key) - 1;
+      const s = STATIONS[i];
       if (s) { e.preventDefault(); tuneTo(s.id); }
     }
   });
 
-  /* lock screen and headphone controls (for the live stream) */
+  /* lock screen and headphone controls (for the live streams) */
   function setMediaSession(s) {
     if (!("mediaSession" in navigator) || !window.MediaMetadata) return;
     try {
@@ -1039,14 +1143,17 @@
     el.device.dataset.kind = s.kind;
     el.device.dataset.station = s.id;
 
-    // screen
+    // screen: the station's cover, or its own YouTube player once music is playing
     for (const id in covers) covers[id].classList.toggle("is-shown", id === s.id);
-    const showPlayer = s.kind === "youtube" && here && state.power && (st === "playing" || state.needsTap);
+    for (const id in ytPlayers) ytPlayers[id].layer.classList.toggle("is-shown", id === s.id);
+    const showPlayer = s.kind === "youtube" && here && state.power && !!ytPlayers[s.id] &&
+      (st === "playing" || state.needsTap);
     el.screen.classList.toggle("show-player", showPlayer);
     el.hint.hidden = !(state.needsTap && here && state.power);
 
     // headline
     setText(el.numeral, s.numeral || "");
+    el.numeral.classList.toggle("is-long", (s.numeral || "").length > 4);
     setText(el.name, s.name);
     setText(el.tagline, taglineFor(s));
 
@@ -1110,7 +1217,11 @@
     // dial
     placeNeedle();
     const tuned = inBand ? s.id : null;
-    for (const id in markerEls) markerEls[id].classList.toggle("is-tuned", id === tuned && state.power);
+    layoutMarkers(tuned);
+    for (const id in markerEls) {
+      markerEls[id].label.classList.toggle("is-tuned", id === tuned && state.power);
+      markerEls[id].dot.classList.toggle("is-tuned", id === tuned && state.power);
+    }
     for (const id in presetBtns) presetBtns[id].setAttribute("aria-pressed", String(id === tuned && !state.dragging));
     el.lamp.classList.toggle("is-on", state.power && state.active === tuned && state.status[tuned] === "playing" && signalFor(tuned) > 0.85);
     el.scale.setAttribute("aria-valuenow", state.freq.toFixed(1));
@@ -1147,10 +1258,12 @@
 
   if ("ResizeObserver" in window) new ResizeObserver(drawScale).observe(el.scale);
   else window.addEventListener("resize", drawScale);
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { lastLayoutKey = ""; render(); });
 
   setInterval(() => { tickSleep(); render(); }, 15000);
 
-  loadYouTube();
+  // load YouTube's player code in the background so the first tune-in is quick
+  loadYouTubeAPI();
 
   // handy for checking things from the browser console
   window.dial = { state, tuneTo, togglePower, render, paletteFrom, extractColors, paintBackdrop, stationPalette };

@@ -244,15 +244,16 @@ main {
   isolation: isolate;
 }
 
+/* one YouTube player per station; only the tuned station's is visible */
 .yt-layer {
   position: absolute;
   inset: 0;
   z-index: 0;
   visibility: hidden;
 }
+.yt-layer.is-shown { visibility: visible; }
 .yt-layer iframe,
 .yt-layer > div { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
-.device[data-kind="youtube"] .yt-layer { visibility: visible; }
 
 .cover {
   position: absolute;
@@ -550,29 +551,32 @@ main {
   letter-spacing: 0;
 }
 
-.markers { position: absolute; inset: 0; }
+.markers { position: absolute; inset: 0; pointer-events: none; }
 .marker {
   position: absolute;
-  top: 22px;
+  top: 12px;
   transform: translateX(-50%);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 5px;
   font-size: 12px;
   font-weight: 600;
+  line-height: 14px;
   white-space: nowrap;
   color: rgba(236, 234, 228, .5);
-  transition: color .3s;
+  transition: color .3s, opacity .2s;
 }
-.marker::after {
-  content: "";
+.marker[data-row="1"] { top: 28px; }
+.marker.is-hidden { opacity: 0; }
+.marker.is-tuned { color: rgba(236, 234, 228, .95); }
+.marker-dot {
+  position: absolute;
+  top: 45px;
   width: 4px;
   height: 4px;
+  margin-left: -2px;
   border-radius: 50%;
-  background: currentColor;
+  background: rgba(236, 234, 228, .45);
+  transition: background .3s;
 }
-.marker.is-tuned { color: rgba(236, 234, 228, .95); }
+.marker-dot.is-tuned { background: rgba(236, 234, 228, .95); }
 
 .needle {
   position: absolute;
@@ -599,17 +603,30 @@ main {
 
 .controls {
   grid-area: controls;
-  display: flex;
-  align-items: flex-end;
-  gap: 24px;
+  display: grid;
+  grid-template-columns: minmax(40px, 1fr) auto auto auto;
+  grid-template-areas:
+    "presets presets presets presets"
+    "grille  volume  sleep   static";
+  align-items: end;
+  gap: 20px 24px;
 }
 
-.presets { display: flex; gap: 10px; }
+.presets {
+  grid-area: presets;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+}
+.control--volume { grid-area: volume; }
+.control--sleep { grid-area: sleep; }
+.control--static { grid-area: static; }
 
 .preset {
   position: relative;
+  min-width: 0;
   height: 46px;
-  padding: 0 16px 0 14px;
+  padding: 0 14px 0 12px;
   display: inline-flex;
   align-items: center;
   gap: 10px;
@@ -635,9 +652,16 @@ main {
     inset 0 2px 4px rgba(0, 0, 0, .12);
 }
 .preset-num {
+  flex: none;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   color: var(--ink-2);
+}
+.preset-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 /* indicator light on the latched key */
 .preset::before {
@@ -657,7 +681,7 @@ main {
 }
 
 .grille {
-  flex: 1;
+  grid-area: grille;
   align-self: stretch;
   min-width: 40px;
   min-height: 46px;
@@ -744,7 +768,7 @@ input[type="range"]:focus-visible { outline-offset: 2px; }
   z-index: 1;
 }
 .art-word {
-  font-size: 21cqmin;
+  font-size: var(--ws, 21cqmin);
   font-weight: 650;
   line-height: .92;
   letter-spacing: -0.045em;
@@ -855,7 +879,21 @@ input[type="range"]:focus-visible { outline-offset: 2px; }
 }
 
 .art--plain {
-  background: linear-gradient(140deg, var(--a, #3a3a3c), var(--b, #1c1c1e));
+  background:
+    radial-gradient(90% 70% at 10% 0%, rgba(255, 255, 255, .22) 0%, rgba(255, 255, 255, 0) 60%),
+    linear-gradient(145deg, var(--a, #3a3a3c) 0%, var(--b, #1c1c1e) 100%);
+}
+/* a faint ring, like a record label, so the plain tiles aren't flat */
+.art--plain::before {
+  content: "";
+  position: absolute;
+  width: 78cqmin;
+  height: 78cqmin;
+  right: -22cqmin;
+  top: -26cqmin;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, .16);
+  box-shadow: 0 0 0 7cqmin rgba(255, 255, 255, .035), 0 0 0 14cqmin rgba(255, 255, 255, .025);
 }
 
 /* ───────── Station list ───────── */
@@ -871,7 +909,17 @@ input[type="range"]:focus-visible { outline-offset: 2px; }
   transition: color .8s var(--ease);
 }
 
-.station-list {
+.station-group + .station-group { margin-top: 44px; }
+.station-group h3 {
+  margin: 0 0 14px;
+  font-size: 21px;
+  font-weight: 600;
+  letter-spacing: -0.016em;
+  color: var(--on-page);
+  transition: color .8s var(--ease);
+}
+
+.station-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 16px;
@@ -915,7 +963,7 @@ body.is-tinted .card.is-playing .pill {
 }
 
 .card-body { display: flex; flex-direction: column; min-width: 0; padding-top: 2px; }
-.card h3 {
+.card h4 {
   margin: 0;
   font-size: 21px;
   font-weight: 600;
@@ -954,8 +1002,8 @@ body.is-tinted .card.is-playing .pill {
 
 /* wider screens: a row of stations, artwork on top */
 @media (min-width: 640px) {
-  .station-list {
-    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  .station-grid {
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
     gap: 20px;
   }
   .card {
@@ -1002,11 +1050,26 @@ body.is-tinted .card.is-playing .pill {
   .station-name { margin-top: 10px; }
   .numeral { font-size: 56px; }
   .info-bottom { padding-top: 18px; }
-  .controls { flex-wrap: wrap; gap: 18px 22px; margin-top: 0; }
-  .presets { flex: 1 1 100%; gap: 8px; }
-  .preset { flex: 1 1 auto; justify-content: center; padding: 0 12px; gap: 8px; }
+  .controls {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-areas:
+      "presets presets presets"
+      "volume  sleep   static";
+    gap: 18px 20px;
+  }
+  /* presets scroll sideways, like a row of keys */
+  .presets {
+    display: flex;
+    gap: 8px;
+    overflow-x: auto;
+    scroll-snap-type: x proximity;
+    margin: -4px -18px;
+    padding: 4px 18px 6px;
+    scrollbar-width: none;
+  }
+  .presets::-webkit-scrollbar { display: none; }
+  .preset { flex: none; scroll-snap-align: start; padding: 0 14px 0 12px; gap: 8px; }
   .grille { display: none; }
-  .control:first-of-type { flex: 1; }
   input[type="range"] { width: 100%; }
   .stations { padding-top: 72px; }
 }

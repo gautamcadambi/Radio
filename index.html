@@ -4,11 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Dial</title>
-  <meta name="description" content="A small radio: GTA VI music from Vice City, Radio Mirror Park from Los Santos, and Magic 106.7 live from Boston.">
+  <meta name="description" content="A web radio: the GTA VI stations from Vice City, Radio Mirror Park, BAGeL Radio, dream pop and Magic 106.7, on one dial.">
   <meta name="theme-color" content="#F5F5F7" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
   <meta property="og:title" content="Dial">
-  <meta property="og:description" content="GTA VI Radio, Magic 106.7 and Radio Mirror Park, on one dial.">
+  <meta property="og:description" content="Ten stations on one dial: GTA VI, Radio Mirror Park, alternative rock, dream pop and Magic 106.7.">
   <meta property="og:image" content="assets/art-gta6.png">
   <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
@@ -45,8 +45,7 @@
       <div class="device" id="device" data-power="off">
 
         <div class="screen" id="screen">
-          <div class="yt-layer" id="ytLayer"><div id="yt"></div></div>
-          <!-- station covers are added here from stations.js -->
+          <!-- each YouTube station gets its own player here, and every station a cover -->
           <p class="screen-hint" id="screenHint" hidden>Tap the artwork to start the music.</p>
         </div>
 
@@ -100,15 +99,15 @@
         <div class="controls">
           <div class="presets" id="presets" role="group" aria-label="Presets"></div>
           <div class="grille" aria-hidden="true"></div>
-          <div class="control">
+          <div class="control control--volume">
             <label class="device-label" for="volume">volume</label>
             <input type="range" id="volume" min="0" max="100" step="1" value="80">
           </div>
-          <div class="control">
+          <div class="control control--sleep">
             <span class="device-label" id="sleepLabel">sleep</span>
             <button type="button" class="value-btn" id="sleep" aria-describedby="sleepLabel">off</button>
           </div>
-          <div class="control">
+          <div class="control control--static">
             <span class="device-label" id="staticLabel">static</span>
             <button type="button" class="value-btn" id="staticToggle" aria-pressed="true" aria-describedby="staticLabel">on</button>
           </div>
@@ -122,8 +121,8 @@
     </section>
 
     <footer class="about" id="about">
-      <p>Dial is an unofficial player for listening at home. Magic 106.7 (WMJX) is an Audacy station in Boston. Grand Theft Auto VI, Grand Theft Auto V and their music belong to Rockstar Games and the artists. This site isn&rsquo;t affiliated with any of them, and it doesn&rsquo;t host any audio.</p>
-      <p>Space turns the radio on or off. Number keys change stations.</p>
+      <p>Dial is an unofficial player for listening at home. Magic 106.7 (WMJX) is an Audacy station in Boston, and BAGeL Radio is an independent station. Grand Theft Auto VI, Grand Theft Auto V and their music belong to Rockstar Games and the artists. The GTA stations play playlists that fans have put together on YouTube. This site isn&rsquo;t affiliated with any of them, and it doesn&rsquo;t host any audio.</p>
+      <p>Space turns the radio on or off. Number keys 1&ndash;9 and 0 change stations.</p>
     </footer>
   </main>
 
