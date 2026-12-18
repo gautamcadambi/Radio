@@ -12,7 +12,7 @@ A web radio with ten stations on one FM dial. Drag the dial to tune, with static
 | 6 | Back Country Radio | 90.5 | A fan-made YouTube playlist of the GTA VI country station, 24 songs |
 | 7 | Radio Mirror Park | 88.9 (its frequency in GTA V) | A fan-made YouTube playlist of the GTA V station's songs |
 | 8 | BAGeL Radio | 102.5 | The live stream of BAGeL Radio, hand-picked alternative rock, 24/7 |
-| 9 | Daydream | 104.1 | Her's two albums mixed with albums by Men I Trust, boy pablo, Beach Fossils, Wild Nothing and Mac DeMarco, plus a bedroom pop playlist by BIRP! |
+| 9 | Daydream | 104.1 | A never-ending flow: starts from Her's, Far Caspian and Cold Roses, then follows YouTube's Mix of related songs, avoiding repeats |
 | 0 | Magic 106.7 | 106.7 | The live Audacy stream of WMJX Boston (US connections only) |
 
 The YouTube stations read their playlists' song lists, shuffle them, and join part-way through a song, like tuning in. One player plays all of them, and it picks every song by its exact ID, so a station only ever plays its own songs. If a playlist stops working, the station switches to a backup playlist on its own. Song lists are remembered in the browser for three days.
@@ -73,7 +73,9 @@ Everything lives in `stations.js`. Copy one of the entries and change the detail
 
 For a YouTube station use `kind: "youtube"`, `playlist: "PL…"` (the part after `list=` in the playlist's address), and `trackCount` (roughly how many songs it has). Add `fallbackPlaylist` if you have a second playlist to fall back on.
 
-To mix several playlists into one station, use `sources` instead of `playlist`, as Daydream does. Each entry has a `list` and a `weight`; a playlist with weight 2 comes up twice as often as one with weight 1.
+To mix several playlists into one station, use `sources` instead of `playlist`. Each entry has a `list` and a `weight`; a playlist with weight 2 comes up twice as often as one with weight 1.
+
+**Endless stations.** Daydream uses `flow` instead: a list of artists, each with a few song IDs (`videos`, the part after `watch?v=` in a YouTube link) and/or album `playlists`. The station starts with a song by one of them, then plays songs from YouTube's Mix (its endless chain of related songs) built from that song. It starts a fresh Mix every few songs (`songsPerMix`), and every few songs (`artistEvery`) it comes back to one of your artists so it doesn't drift off. Songs you've heard are remembered in your browser and skipped for two weeks. To change the station's sound, add or swap artists in its `flow`. If YouTube ever stops serving Mixes to embedded players, the station keeps going on your artists' own songs.
 
 **After you change `app.js`, `styles.css` or `stations.js`,** bump the `?v=` number on its line in `index.html` (for example `?v=3` to `?v=4`). Phones keep old copies of these files, and the new number makes them fetch the new one.
 

@@ -481,21 +481,31 @@
   let readChain = Promise.resolve();
   let helperBox = null;
 
-  function songsIn(list) {
-    const c = listCache[list];
-    if (c && c.ids && c.ids.length && Date.now() - c.t < LIST_TTL) return Promise.resolve(c.ids);
-    if (reading[list]) return reading[list];
-    const p = readChain.then(() => readList(list)).then(ids => {
-      if (ids.length) { listCache[list] = { ids, t: Date.now() }; saveLists(); }
-      else delete reading[list];          // let a later tune-in try again
+  // opts.videoId: start the list from this video (needed for YouTube Mixes)
+  // opts.ttl: how long to remember the answer
+  function songsIn(list, opts = {}) {
+    const key = list;
+    const ttl = opts.ttl || LIST_TTL;
+    const c = listCache[key];
+    if (c && c.ids && c.ids.length && Date.now() - c.t < ttl) return Promise.resolve(c.ids);
+    if (reading[key]) return reading[key];
+    const p = readChain.then(() => readList(list, opts.videoId)).then(ids => {
+      delete reading[key];
+      if (ids.length) {
+        listCache[key] = { ids, t: Date.now() };
+        // keep the store small: forget the oldest lists beyond 80
+        const keys = Object.keys(listCache);
+        if (keys.length > 80) keys.sort((a, b) => listCache[a].t - listCache[b].t).slice(0, keys.length - 80).forEach(k => delete listCache[k]);
+        saveLists();
+      }
       return ids;
     });
     readChain = p.catch(() => []);
-    reading[list] = p;
+    reading[key] = p;
     return p;
   }
 
-  function readList(list) {
+  function readList(list, videoId) {
     return whenApi().then(ok => new Promise(resolve => {
       if (!ok) { resolve([]); return; }
       if (!helperBox) {
@@ -519,9 +529,11 @@
       const timer = setTimeout(() => finish([]), 10000);
       const vars = { listType: "playlist", list, autoplay: 0, controls: 0 };
       if (ytOrigin) vars.origin = ytOrigin;
+      const options = { width: 240, height: 240, playerVars: vars };
+      if (videoId) options.videoId = videoId;
       try {
         helper = new window.YT.Player(host, {
-          width: 240, height: 240, playerVars: vars,
+          ...options,
           events: {
             onReady: () => {
               poll = setInterval(() => {
@@ -574,10 +586,13 @@
   }
 
   function warmUp(s) {
-    if (s && s.kind === "youtube") queueFor(s).sources.forEach(loadSource);
+    if (!s || s.kind !== "youtube") return;
+    if (s.flow) flowFor(s).artists.forEach(loadArtist);
+    else queueFor(s).sources.forEach(loadSource);
   }
 
   async function nextSong(s) {
+    if (s.flow) return flowNext(s);
     const q = queueFor(s);
     const loads = q.sources.map(loadSource);
     if (!q.sources.some(x => x.ids && x.ids.length)) {
@@ -601,6 +616,118 @@
     }
     q.recent.push(id);
     if (q.recent.length > 6) q.recent.shift();
+    return id;
+  }
+
+  /* ───── endless stations ─────
+     A station with `flow` has no fixed list. It starts from songs by its
+     artists, then follows YouTube's Mix (an endless chain of related songs)
+     from those songs, starting a fresh Mix every few songs and coming back to
+     its own artists regularly so it stays on course. Everything played is
+     remembered in the browser, so songs don't come round again for a while. */
+
+  const HOUR = 3600 * 1000, DAY = 24 * HOUR;
+  const PLAYED_KEY = "dial.played.v1";
+  let played = {};
+  try { played = JSON.parse(localStorage.getItem(PLAYED_KEY)) || {}; } catch (e) { played = {}; }
+  function markPlayed(id) {
+    if (!id || (played[id] && Date.now() - played[id] < 60000)) return;   // already noted
+    played[id] = Date.now();
+    const keys = Object.keys(played);
+    if (keys.length > 5000) keys.sort((a, b) => played[a] - played[b]).slice(0, keys.length - 5000).forEach(k => delete played[k]);
+    try { localStorage.setItem(PLAYED_KEY, JSON.stringify(played)); } catch (e) { /* ignore */ }
+  }
+  const playedWithin = (id, ms) => !!played[id] && Date.now() - played[id] < ms;
+
+  const pickWeighted = items => {
+    let r = Math.random() * items.reduce((t, x) => t + (x.weight || 1), 0);
+    for (const x of items) { r -= x.weight || 1; if (r <= 0) return x; }
+    return items[items.length - 1];
+  };
+
+  // a song not heard lately, or else the one heard longest ago
+  function freshest(ids, ms) {
+    const fresh = ids.filter(id => !playedWithin(id, ms));
+    if (fresh.length) return fresh[Math.floor(Math.random() * fresh.length)];
+    return ids.slice().sort((a, b) => (played[a] || 0) - (played[b] || 0))[0] || null;
+  }
+
+  function flowFor(s) {
+    if (!queues[s.id]) {
+      queues[s.id] = {
+        artists: (s.flow.artists || []).map(a => ({
+          ...a, weight: a.weight || 1, pool: (a.videos || []).slice(), loading: null, loaded: false
+        })),
+        mix: [], fromMix: 0, mixNo: 0, count: 0, last: null, nextMix: null
+      };
+    }
+    return queues[s.id];
+  }
+
+  function loadArtist(a) {
+    if (a.loaded) return Promise.resolve();
+    if (a.loading) return a.loading;
+    a.loading = Promise.all((a.playlists || []).map(list => songsIn(list).catch(() => [])))
+      .then(lists => {
+        lists.forEach(ids => ids.forEach(id => { if (!a.pool.includes(id)) a.pool.push(id); }));
+        a.loaded = true;
+        a.loading = null;
+      });
+    return a.loading;
+  }
+
+  function artistSong(q) {
+    const withSongs = q.artists.filter(a => a.pool.length);
+    if (!withSongs.length) return null;
+    return freshest(pickWeighted(withSongs).pool, 2 * DAY);
+  }
+
+  function mixFrom(seed) {
+    return songsIn("RD" + seed, { videoId: seed, ttl: 12 * HOUR })
+      .then(ids => ids.filter(id => id !== seed && !playedWithin(id, 14 * DAY)))
+      .catch(() => []);
+  }
+
+  function prefetchMix(s, q) {
+    const per = s.flow.songsPerMix || 5;
+    if (q.nextMix || (q.mix.length > 2 && q.fromMix < per - 1)) return;
+    // alternate: a Mix from one of the station's artists, then one from the song just played
+    const seed = q.mixNo % 2 === 0 || !q.last ? artistSong(q) : q.last;
+    if (seed) q.nextMix = mixFrom(seed);
+  }
+
+  async function flowNext(s) {
+    const q = flowFor(s);
+    const per = s.flow.songsPerMix || 5;
+    const every = s.flow.artistEvery || 4;
+    q.artists.forEach(loadArtist);          // grow the artists' song lists in the background
+    if (!q.artists.some(a => a.pool.length)) await Promise.all(q.artists.map(loadArtist));
+    q.count++;
+    const artistTurn = q.count === 1 || q.count % every === 0;
+    if (!artistTurn) {
+      if (!q.mix.length || q.fromMix >= per) {
+        let mix = q.nextMix ? await q.nextMix : [];
+        q.nextMix = null;
+        if (!mix.length) {
+          const seed = q.mixNo % 2 === 0 || !q.last ? artistSong(q) : q.last;
+          if (seed) mix = await mixFrom(seed);
+        }
+        q.mixNo++;
+        q.mix = mix.slice();
+        q.fromMix = 0;
+      }
+      while (q.mix.length) {
+        const id = q.mix.shift();
+        if (playedWithin(id, 14 * DAY)) continue;
+        q.fromMix++;
+        q.last = id;
+        prefetchMix(s, q);
+        return id;
+      }
+    }
+    // one of the station's own artists (also the fallback whenever there's no Mix)
+    const id = artistSong(q);
+    if (id) { q.last = id; prefetchMix(s, q); }
     return id;
   }
 
@@ -652,6 +779,7 @@
       if (token !== yt.token || state.active !== s.id) return;
       if (!videoId) { setStatus(s.id, "error"); update(); return; }
       const args = { videoId, startSeconds: first ? 20 + Math.floor(Math.random() * 40) : 0 };
+      yt.wanted = videoId;
       try {
         yt.player.unMute();
         if (IOS && !yt.unlocked) {
@@ -709,6 +837,7 @@
       if (!s || !state.power) { try { yt.player.pauseVideo(); } catch (err) { /* ignore */ } return; }
       yt.unlocked = true;
       yt.errors = 0;
+      markPlayed(yt.wanted);
       state.needsTap = false;
       clearTimeout(yt.tapTimer);
       readTrack();

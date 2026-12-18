@@ -226,27 +226,53 @@ window.DIAL_STATIONS = [
     dial: 104.1,
     tagline: "Dream pop, in the spirit of Her\u2019s",
     kind: "youtube",
-    // Several playlists mixed into one station. A higher weight means that
-    // playlist comes up more often. Add or remove albums freely.
-    sources: [
-      { list: "PLjEzkefY3NzR7xcuUaePU3b-fUcaiDOZ5", weight: 2 },   // Her's – Songs of Her's (Heist or Hit)
-      { list: "PLjEzkefY3NzShSmokuidJfsp-3ixZO5AD", weight: 2 },   // Her's – Invitation to Her's (Heist or Hit)
-      { list: "OLAK5uy_nNyWptrp0g5Gv-DAdT7F9MnuM6OZs1sWs", weight: 1 }, // Men I Trust – Oncle Jazz
-      { list: "PLH3khpSaI6b0t_UMYdmIoVhgb2pHHML57", weight: 1 },   // boy pablo – Wachito Rico
-      { list: "OLAK5uy_lJhgJGovF9f5UQxgIRYbl5-AedHEqaMBs", weight: 1 }, // Beach Fossils – Beach Fossils
-      { list: "PLZqsyBiYZFQ3L7m3H3heAFw9NuHgn9wyH", weight: 1 },   // Wild Nothing – Nocturne
-      { list: "PLt3OH689GzU4hk0-5MarMhrZzHkYsB9yT", weight: 1 },   // Mac DeMarco – Salad Days and more
-      { list: "PLMpyjBqdh8YaDOZFIeEUfTrLTlxo11-HW", weight: 1 }    // BIRP! – bedroom pop and dream pop, 2018
-    ],
-    shuffleLine: "Her\u2019s, and bands like them",
-    albumLine: "Men I Trust, boy pablo, Beach Fossils, Wild Nothing and more",
+    // An endless station: it starts from these artists, then follows YouTube's
+    // Mix of related songs, coming back to them every few songs. Add artists
+    // with a few song IDs (`videos`, the part after watch?v=) and/or album
+    // playlists. A higher weight means that artist comes up more often.
+    flow: {
+      songsPerMix: 5,       // songs taken from each Mix before starting a fresh one
+      artistEvery: 4,       // every 4th song is by one of the artists below
+      artists: [
+        {
+          name: "Her\u2019s", weight: 3,
+          videos: ["5mKX21of0sM", "-JfjuaZjVgs", "ZoYOJ_2F5Jg", "6FXqvNW209g", "3_tPdO7FZxs",
+                   "sG3hXa1Kb8w", "9CbtWVb8Omc", "U4czyfhMei0", "BoffcbOVB9k"],
+          playlists: ["PLjEzkefY3NzR7xcuUaePU3b-fUcaiDOZ5",      // Songs of Her's (Heist or Hit)
+                      "PLjEzkefY3NzShSmokuidJfsp-3ixZO5AD"]      // Invitation to Her's (Heist or Hit)
+        },
+        {
+          name: "Far Caspian", weight: 3,
+          videos: ["Vz3Lq3AGsaM"],                               // Between Days
+          playlists: ["PLpuZ_3TlZbyLeEAEoMpfRhMPeNqvbRQxg",      // best-known songs
+                      "PLZqsyBiYZFQ3iwypl0qGP9QSVpVXU2Zfc",      // Ways To Get Out
+                      "PLSBWvYm8t6uaGd3tfLuLFR9ap64o3xL-s",      // The Last Remaining Light
+                      "PLDhajrZgo0TJBmWZTHUZ4EzcigR-to1Bd"]      // Autofiction
+        },
+        {
+          name: "Cold Roses", weight: 2,
+          videos: ["yC7t4k7gFj0", "E4DtyJyViHw"]                 // Divine Lorraine; Staying Alive Ain't Easy
+        },
+        {
+          name: "Beach Fossils", weight: 1,
+          videos: ["c9bdf9QEhDE", "fOB5O8u3knk"],                // This Year; Down the Line
+          playlists: ["OLAK5uy_lJhgJGovF9f5UQxgIRYbl5-AedHEqaMBs"] // Beach Fossils (2010)
+        },
+        {
+          name: "Men I Trust", weight: 1,
+          playlists: ["OLAK5uy_nNyWptrp0g5Gv-DAdT7F9MnuM6OZs1sWs"] // Oncle Jazz
+        }
+      ]
+    },
+    shuffleLine: "A never-ending mix",
+    albumLine: "Her\u2019s, Far Caspian, Cold Roses and songs like theirs",
     colors: ["#E58FAE", "#5D86D6"],
     art: { word: "Daydream", num: "", place: "Dream pop" },
     artwork: "assets/art-daydream.png",
     backdrop: ["#B85B80", "#3F64B0"],
     description:
-      "Her\u2019s two albums mixed with jangly, hazy records from Men I Trust, boy pablo, Beach Fossils, Wild Nothing and Mac DeMarco, on shuffle.",
-    source: "Plays albums from YouTube, mostly from the bands\u2019 own labels.",
+      "A never-ending flow that starts from Her\u2019s, Far Caspian and Cold Roses, then wanders into songs like theirs. It remembers what you\u2019ve heard and avoids repeats.",
+    source: "Plays from YouTube, following YouTube\u2019s Mix of related songs.",
     link: "https://www.youtube.com/playlist?list=PLjEzkefY3NzR7xcuUaePU3b-fUcaiDOZ5",
     linkLabel: "Open Songs of Her\u2019s on YouTube"
   },
