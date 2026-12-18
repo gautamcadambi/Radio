@@ -7,7 +7,8 @@
 
     kind: "stream"   any direct HTTPS radio stream (MP3 or AAC), via `streams`
     kind: "youtube"  a YouTube playlist ID, played on shuffle, via `playlist`
-                     (optional `fallbackPlaylist` is tried if the first won't play)
+                     (optional `fallbackPlaylist` is tried if the first won't play),
+                     or several playlists mixed together, via `sources`
 
   name        full name, shown on the radio and in the station list
   short       label on the preset key
@@ -225,21 +226,29 @@ window.DIAL_STATIONS = [
     dial: 104.1,
     tagline: "Dream pop, in the spirit of Her\u2019s",
     kind: "youtube",
-    // "Bedroom Pop / Indie / Dream Pop / Lo-fi Music Playlist 2018" by BIRP!
-    playlist: "PLMpyjBqdh8YaDOZFIeEUfTrLTlxo11-HW",
-    // "Shoegaze/Dream Pop/Bedroom Pop/Indie/Alternative", 1,000+ songs
-    fallbackPlaylist: "PLokZVyVj5Ncr5jy0emi-v-MCRDK-2KSRw",
-    trackCount: 77,
-    albumLine: "Bedroom pop and dream pop, picked by BIRP!",
+    // Several playlists mixed into one station. A higher weight means that
+    // playlist comes up more often. Add or remove albums freely.
+    sources: [
+      { list: "PLjEzkefY3NzR7xcuUaePU3b-fUcaiDOZ5", weight: 2 },   // Her's – Songs of Her's (Heist or Hit)
+      { list: "PLjEzkefY3NzShSmokuidJfsp-3ixZO5AD", weight: 2 },   // Her's – Invitation to Her's (Heist or Hit)
+      { list: "OLAK5uy_nNyWptrp0g5Gv-DAdT7F9MnuM6OZs1sWs", weight: 1 }, // Men I Trust – Oncle Jazz
+      { list: "PLH3khpSaI6b0t_UMYdmIoVhgb2pHHML57", weight: 1 },   // boy pablo – Wachito Rico
+      { list: "OLAK5uy_lJhgJGovF9f5UQxgIRYbl5-AedHEqaMBs", weight: 1 }, // Beach Fossils – Beach Fossils
+      { list: "PLZqsyBiYZFQ3L7m3H3heAFw9NuHgn9wyH", weight: 1 },   // Wild Nothing – Nocturne
+      { list: "PLt3OH689GzU4hk0-5MarMhrZzHkYsB9yT", weight: 1 },   // Mac DeMarco – Salad Days and more
+      { list: "PLMpyjBqdh8YaDOZFIeEUfTrLTlxo11-HW", weight: 1 }    // BIRP! – bedroom pop and dream pop, 2018
+    ],
+    shuffleLine: "Her\u2019s, and bands like them",
+    albumLine: "Men I Trust, boy pablo, Beach Fossils, Wild Nothing and more",
     colors: ["#E58FAE", "#5D86D6"],
     art: { word: "Daydream", num: "", place: "Dream pop" },
     artwork: "assets/art-daydream.png",
     backdrop: ["#B85B80", "#3F64B0"],
     description:
-      "Jangly guitars, soft vocals and hazy bedroom pop from the scene Her\u2019s came up in, on shuffle.",
-    source: "Plays a playlist by the music blog BIRP! from YouTube.",
-    link: "https://www.youtube.com/playlist?list=PLMpyjBqdh8YaDOZFIeEUfTrLTlxo11-HW",
-    linkLabel: "Open on YouTube"
+      "Her\u2019s two albums mixed with jangly, hazy records from Men I Trust, boy pablo, Beach Fossils, Wild Nothing and Mac DeMarco, on shuffle.",
+    source: "Plays albums from YouTube, mostly from the bands\u2019 own labels.",
+    link: "https://www.youtube.com/playlist?list=PLjEzkefY3NzR7xcuUaePU3b-fUcaiDOZ5",
+    linkLabel: "Open Songs of Her\u2019s on YouTube"
   },
   {
     id: "magic",

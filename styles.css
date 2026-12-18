@@ -444,6 +444,9 @@ main {
   opacity: 1;
   animation: spin .9s linear infinite;
 }
+/* waiting for a tap on the artwork, not loading: no spinner */
+.device[data-tap="1"] .power::after { opacity: 0; animation: none; }
+.device[data-tap="1"] .status-dot { animation: none; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
 .power-hint { color: var(--ink-2); font-size: 14px; line-height: 1.35; }

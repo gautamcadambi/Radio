@@ -8,7 +8,6 @@
   const MIN = 88, MAX = 108;
   const LOCK = 0.35;                  // MHz either side of a station where it comes in
   const SLEEP_STEPS = [0, 15, 30, 60, 90];
-  const MAX_PLAYERS = 4;              // YouTube players kept warm at once
   // Used only if YouTube's thumbnail server won't let the page read colors directly.
   // Set to "" to turn it off; the page then falls back to each station's own colors.
   const COLOR_PROXY = "https://images.weserv.nl/?w=96&url=";
@@ -350,6 +349,11 @@
   const audio = el.audio;
   let streamWanted = null, streamIndex = 0, streamTimer = 0;
 
+  // iPhones are happiest with MP3, so try a station's MP3 stream first there
+  const streamsFor = s => (IOS
+    ? s.streams.slice().sort((a, b) => /\.mp3(\?|$)/i.test(b) - /\.mp3(\?|$)/i.test(a))
+    : s.streams);
+
   const streamEngine = {
     start(s) {
       streamWanted = s.id;
@@ -358,7 +362,7 @@
     },
     connect(s) {
       setStatus(s.id, "connecting");
-      audio.src = s.streams[streamIndex];
+      audio.src = streamsFor(s)[streamIndex];
       audio.volume = 0;
       const p = audio.play();
       if (p && p.catch) {
@@ -377,7 +381,7 @@
       }, 15000);
     },
     fail(s) {
-      if (streamIndex < s.streams.length - 1) { streamIndex++; this.connect(s); return; }
+      if (streamIndex < streamsFor(s).length - 1) { streamIndex++; this.connect(s); return; }
       this.halt();
       setStatus(s.id, "error");
       update();
@@ -416,25 +420,34 @@
     if (s) streamEngine.connect(s);
   });
 
-  /* ───────── engine: YouTube playlists ─────────
-     Every YouTube station gets a player of its own, loaded with its own
-     playlist, so one station can never end up playing another's songs. */
+  /* ───────── engine: YouTube ─────────
+     One player plays every YouTube station. Each station's playlists are read
+     once, by a small hidden helper, into lists of song IDs, and the radio picks
+     the songs itself, by ID. So a station only ever plays its own songs, the
+     shuffle is real, and on an iPhone one tap on the artwork starts the music
+     for the rest of the visit. */
+
+  const UA = navigator.userAgent || "";
+  const IOS = /iP(hone|ad|od)/.test(UA) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const TOUCH = IOS || window.matchMedia("(pointer: coarse)").matches;
+  const ytOrigin = /^https?:$/.test(location.protocol) ? location.origin : "";
 
   let ytApiReady = false, ytApiFailed = false, ytApiLoading = false, ytPoll = 0;
-  const ytPlayers = {};          // station id -> { player, layer, ready, started, errors, vol, used }
-  const usingFallback = {};
-
-  const playlistFor = s => (usingFallback[s.id] && s.fallbackPlaylist ? s.fallbackPlaylist : s.playlist);
+  const apiWaiters = [];
+  const yt = {
+    player: null, layer: null, ready: false, waiters: [],
+    unlocked: false,       // the browser has let this player play with sound
+    vol: -1, errors: 0, token: 0, tapTimer: 0
+  };
 
   function loadYouTubeAPI() {
-    if (ytApiLoading || ytApiReady || !STATIONS.some(s => s.kind === "youtube")) return;
+    if (ytApiReady || ytApiLoading || !STATIONS.some(s => s.kind === "youtube")) return;
     ytApiLoading = true;
     ytApiFailed = false;
     window.onYouTubeIframeAPIReady = () => {
       ytApiReady = true;
       ytApiLoading = false;
-      const s = state.active && byId(state.active);
-      if (s && s.kind === "youtube" && state.status[s.id] === "connecting") ytEngine.start(s);
+      apiWaiters.splice(0).forEach(f => f(true));
     };
     const tag = document.createElement("script");
     tag.src = "https://www.youtube.com/iframe_api";
@@ -442,192 +455,287 @@
     tag.onerror = () => {
       ytApiLoading = false;
       ytApiFailed = true;
-      const s = state.active && byId(state.active);
-      if (s && s.kind === "youtube") { setStatus(s.id, "error"); update(); }
+      apiWaiters.splice(0).forEach(f => f(false));
     };
     document.head.appendChild(tag);
   }
 
-  function destroyPlayer(id) {
-    const rec = ytPlayers[id];
-    if (!rec) return;
-    try { rec.player.destroy(); } catch (e) { /* ignore */ }
-    rec.layer.remove();
-    delete ytPlayers[id];
+  function whenApi() {
+    if (ytApiReady) return Promise.resolve(true);
+    if (ytApiFailed) return Promise.resolve(false);
+    loadYouTubeAPI();
+    return new Promise(resolve => {
+      apiWaiters.push(resolve);
+      setTimeout(() => resolve(ytApiReady), 20000);
+    });
   }
 
-  function createPlayer(s) {
-    // keep only a few players around; drop the least recently used idle one
-    const ids = Object.keys(ytPlayers).filter(id => id !== state.active);
-    if (Object.keys(ytPlayers).length >= MAX_PLAYERS && ids.length) {
-      ids.sort((a, b) => ytPlayers[a].used - ytPlayers[b].used);
-      destroyPlayer(ids[0]);
+  /* reading a playlist's songs, remembered for a few days */
+
+  const LIST_KEY = "dial.lists.v1";
+  const LIST_TTL = 3 * 24 * 3600 * 1000;
+  let listCache = {};
+  try { listCache = JSON.parse(localStorage.getItem(LIST_KEY)) || {}; } catch (e) { listCache = {}; }
+  const saveLists = () => { try { localStorage.setItem(LIST_KEY, JSON.stringify(listCache)); } catch (e) { /* ignore */ } };
+  const reading = {};
+  let readChain = Promise.resolve();
+  let helperBox = null;
+
+  function songsIn(list) {
+    const c = listCache[list];
+    if (c && c.ids && c.ids.length && Date.now() - c.t < LIST_TTL) return Promise.resolve(c.ids);
+    if (reading[list]) return reading[list];
+    const p = readChain.then(() => readList(list)).then(ids => {
+      if (ids.length) { listCache[list] = { ids, t: Date.now() }; saveLists(); }
+      else delete reading[list];          // let a later tune-in try again
+      return ids;
+    });
+    readChain = p.catch(() => []);
+    reading[list] = p;
+    return p;
+  }
+
+  function readList(list) {
+    return whenApi().then(ok => new Promise(resolve => {
+      if (!ok) { resolve([]); return; }
+      if (!helperBox) {
+        helperBox = document.createElement("div");
+        helperBox.setAttribute("aria-hidden", "true");
+        helperBox.style.cssText = "position:fixed;left:-10000px;top:0;width:240px;height:240px;opacity:0;pointer-events:none;overflow:hidden";
+        document.body.appendChild(helperBox);
+      }
+      const host = document.createElement("div");
+      helperBox.appendChild(host);
+      let helper = null, poll = 0, done = false;
+      const finish = ids => {
+        if (done) return;
+        done = true;
+        clearInterval(poll);
+        clearTimeout(timer);
+        try { if (helper) helper.destroy(); } catch (e) { /* ignore */ }
+        helperBox.innerHTML = "";
+        resolve(Array.isArray(ids) ? ids.filter(Boolean) : []);
+      };
+      const timer = setTimeout(() => finish([]), 10000);
+      const vars = { listType: "playlist", list, autoplay: 0, controls: 0 };
+      if (ytOrigin) vars.origin = ytOrigin;
+      try {
+        helper = new window.YT.Player(host, {
+          width: 240, height: 240, playerVars: vars,
+          events: {
+            onReady: () => {
+              poll = setInterval(() => {
+                try { const ids = helper.getPlaylist(); if (ids && ids.length) finish(ids.slice()); } catch (e) { /* not yet */ }
+              }, 250);
+            }
+          }
+        });
+      } catch (e) { finish([]); }
+    }));
+  }
+
+  /* each station's songs, shuffled, drawn from its playlists by weight */
+
+  const queues = {};
+  const shuffle = arr => {
+    for (let i = arr.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [arr[i], arr[j]] = [arr[j], arr[i]]; }
+    return arr;
+  };
+
+  function sourcesFor(s) {
+    if (Array.isArray(s.sources) && s.sources.length) {
+      return s.sources.map(x => (typeof x === "string" ? { list: x, weight: 1 } : { list: x.list, weight: x.weight || 1, fallback: x.fallback }));
     }
-    const layer = document.createElement("div");
-    layer.className = "yt-layer";
-    layer.dataset.id = s.id;
-    const host = document.createElement("div");
-    layer.appendChild(host);
-    el.screen.insertBefore(layer, el.screen.firstChild);
-    const list = playlistFor(s);
-    const rec = { layer, list, ready: false, started: false, errors: 0, vol: -1, used: Date.now(), timers: {} };
-    ytPlayers[s.id] = rec;
-    const vars = {
-      listType: "playlist", list, autoplay: 0, controls: 0, disablekb: 1,
-      fs: 0, iv_load_policy: 3, playsinline: 1, rel: 0
-    };
-    if (/^https?:$/.test(location.protocol)) vars.origin = location.origin;
-    try {
-      rec.player = new window.YT.Player(host, {
-        width: "100%", height: "100%", playerVars: vars,
-        events: {
-          onReady: () => {
-            rec.ready = true;
-            try {
-              const f = rec.player.getIframe();
-              f.title = `${s.name} player`;
-              f.setAttribute("allow", "autoplay; encrypted-media");
-            } catch (e) { /* ignore */ }
-            if (state.active === s.id && state.status[s.id] === "connecting") ytEngine.go(s);
-          },
-          onStateChange: e => ytOnState(s, e),
-          onError: () => ytOnError(s)
-        }
+    return [{ list: s.playlist, weight: 1, fallback: s.fallbackPlaylist }];
+  }
+
+  function queueFor(s) {
+    if (!queues[s.id]) {
+      queues[s.id] = {
+        sources: sourcesFor(s).map(x => ({ ...x, ids: null, order: [], pos: 0, loading: null })),
+        recent: []
+      };
+    }
+    return queues[s.id];
+  }
+
+  function loadSource(src) {
+    if (src.ids) return Promise.resolve(src.ids);
+    if (src.loading) return src.loading;
+    src.loading = songsIn(src.list)
+      .then(ids => {
+        if (ids.length || !src.fallback) return ids;
+        src.list = src.fallback;          // this playlist won't load; use its backup
+        src.fallback = null;
+        return songsIn(src.list);
+      })
+      .then(ids => { src.ids = ids; src.loading = null; return ids; }, () => { src.ids = []; src.loading = null; return []; });
+    return src.loading;
+  }
+
+  function warmUp(s) {
+    if (s && s.kind === "youtube") queueFor(s).sources.forEach(loadSource);
+  }
+
+  async function nextSong(s) {
+    const q = queueFor(s);
+    const loads = q.sources.map(loadSource);
+    if (!q.sources.some(x => x.ids && x.ids.length)) {
+      // wait for the first playlist with songs, or for all of them to answer
+      await new Promise(resolve => {
+        let left = loads.length;
+        const one = ids => { if (ids && ids.length) resolve(); if (--left <= 0) resolve(); };
+        loads.forEach(p => p.then(one, () => one([])));
       });
-    } catch (e) {
-      destroyPlayer(s.id);
-      setStatus(s.id, "error");
     }
-    return rec;
-  }
-
-  // This station's playlist won't play: try its backup playlist, or give up.
-  function ytGiveUp(s) {
-    if (state.active !== s.id) return;
-    if (s.fallbackPlaylist && !usingFallback[s.id]) {
-      usingFallback[s.id] = true;
-      destroyPlayer(s.id);
-      setStatus(s.id, "connecting");
-      ytEngine.start(s);
-    } else {
-      const rec = ytPlayers[s.id];
-      if (rec) { try { rec.player.pauseVideo(); } catch (e) { /* ignore */ } }
-      setStatus(s.id, "error");
+    const ready = q.sources.filter(x => x.ids && x.ids.length);
+    if (!ready.length) return null;
+    let src = ready[0];
+    let r = Math.random() * ready.reduce((t, x) => t + x.weight, 0);
+    for (const x of ready) { r -= x.weight; if (r <= 0) { src = x; break; } }
+    let id = null;
+    for (let tries = 0; tries < 6; tries++) {
+      if (src.pos >= src.order.length) { src.order = shuffle(src.ids.slice()); src.pos = 0; }
+      id = src.order[src.pos++];
+      if (!q.recent.includes(id)) break;   // don't repeat anything from the last few songs
     }
-    update();
+    q.recent.push(id);
+    if (q.recent.length > 6) q.recent.shift();
+    return id;
   }
 
-  function clearYtTimers(rec) {
-    if (!rec) return;
-    Object.values(rec.timers).forEach(t => clearTimeout(t));
-    rec.timers = {};
+  /* the player everyone hears */
+
+  function ensurePlayer() {
+    return whenApi().then(ok => new Promise(resolve => {
+      if (!ok) { resolve(false); return; }
+      if (yt.player && yt.ready) { resolve(true); return; }
+      yt.waiters.push(resolve);
+      if (yt.player) return;
+      const layer = document.createElement("div");
+      layer.className = "yt-layer";
+      const host = document.createElement("div");
+      layer.appendChild(host);
+      el.screen.insertBefore(layer, el.screen.firstChild);
+      yt.layer = layer;
+      const vars = {
+        autoplay: 0, controls: TOUCH ? 1 : 0, disablekb: 1, fs: 0,
+        iv_load_policy: 3, playsinline: 1, rel: 0
+      };
+      if (ytOrigin) vars.origin = ytOrigin;
+      try {
+        yt.player = new window.YT.Player(host, {
+          width: "100%", height: "100%", playerVars: vars,
+          events: {
+            onReady: () => {
+              yt.ready = true;
+              try { yt.player.getIframe().title = "Radio player"; } catch (e) { /* ignore */ }
+              yt.waiters.splice(0).forEach(f => f(true));
+            },
+            onStateChange: ytOnState,
+            onError: ytOnError
+          }
+        });
+      } catch (e) {
+        yt.player = null;
+        yt.waiters.splice(0).forEach(f => f(false));
+      }
+      setTimeout(() => { if (!yt.ready) yt.waiters.splice(0).forEach(f => f(false)); }, 20000);
+      render();
+    }));
   }
 
-  let apiTimer = 0;
+  const ytActive = () => { const s = state.active && byId(state.active); return s && s.kind === "youtube" ? s : null; };
+
+  function playSong(s, token, first) {
+    nextSong(s).then(videoId => {
+      if (token !== yt.token || state.active !== s.id) return;
+      if (!videoId) { setStatus(s.id, "error"); update(); return; }
+      const args = { videoId, startSeconds: first ? 20 + Math.floor(Math.random() * 40) : 0 };
+      try {
+        yt.player.unMute();
+        if (IOS && !yt.unlocked) {
+          // iPhone and iPad only let YouTube start from a tap on the player itself:
+          // get the song ready and ask for that tap
+          yt.player.cueVideoById(args);
+          state.needsTap = true;
+          render();
+        } else {
+          yt.player.loadVideoById(args);
+        }
+      } catch (e) { setStatus(s.id, "error"); update(); return; }
+      clearTimeout(yt.tapTimer);
+      yt.tapTimer = setTimeout(() => {
+        if (token !== yt.token || state.status[s.id] !== "connecting" || state.needsTap) return;
+        // the browser held it back: show the song ready to start, and ask for a tap
+        try { yt.player.cueVideoById(args); } catch (e) { /* ignore */ }
+        state.needsTap = true;
+        render();
+      }, 6000);
+    });
+  }
+
   const ytEngine = {
     start(s) {
       setStatus(s.id, "connecting");
-      if (ytApiFailed) { setStatus(s.id, "error"); return; }
-      if (!ytApiReady) {
-        loadYouTubeAPI();
-        clearTimeout(apiTimer);
-        apiTimer = setTimeout(() => {
-          if (!ytApiReady && state.active === s.id) { setStatus(s.id, "error"); update(); }
-        }, 20000);
-        return;
-      }
-      let rec = ytPlayers[s.id];
-      if (!rec) rec = createPlayer(s);
-      if (rec && rec.ready) this.go(s);
+      const token = ++yt.token;
+      yt.errors = 0;
+      ensurePlayer().then(ok => {
+        if (token !== yt.token || state.active !== s.id) return;
+        if (!ok) { setStatus(s.id, "error"); update(); return; }
+        playSong(s, token, true);
+      });
     },
-    go(s) {
-      const rec = ytPlayers[s.id];
-      if (!rec || !rec.ready) return;
-      rec.used = Date.now();
-      rec.errors = 0;
-      try {
-        rec.player.unMute();
-        rec.player.setVolume(0); rec.vol = 0;
-        if (!rec.started) {
-          // tune in somewhere random, part-way into a song
-          const known = rec.player.getPlaylist ? rec.player.getPlaylist() : null;
-          const n = (known && known.length) || s.trackCount || 20;
-          rec.player.loadPlaylist({
-            list: rec.list, listType: "playlist",
-            index: Math.floor(Math.random() * n),
-            startSeconds: 20 + Math.floor(Math.random() * 50)
-          });
-          rec.started = "loading";
-        } else {
-          rec.player.playVideo();
-        }
-      } catch (e) { setStatus(s.id, "error"); return; }
-      clearYtTimers(rec);
-      rec.timers.tap = setTimeout(() => {
-        if (state.active === s.id && state.status[s.id] === "connecting") { state.needsTap = true; render(); }
-      }, 4000);
-      rec.timers.stall = setTimeout(() => {
-        if (state.active === s.id && state.status[s.id] === "connecting" && !state.needsTap) ytGiveUp(s);
-      }, 25000);
-    },
+    advance(s) { playSong(s, yt.token, false); },
     stop(s) {
-      clearTimeout(apiTimer);
+      yt.token++;
+      clearTimeout(yt.tapTimer);
       clearInterval(ytPoll);
-      const rec = ytPlayers[s.id];
       setStatus(s.id, "idle");
-      if (rec) {
-        clearYtTimers(rec);
-        rec.used = Date.now();
-        if (rec.ready) { try { rec.player.pauseVideo(); } catch (e) { /* ignore */ } }
-      }
+      if (yt.ready) { try { yt.player.pauseVideo(); } catch (e) { /* ignore */ } }
     },
-    volume(v, s) {
-      const rec = s && ytPlayers[s.id];
-      if (!rec || !rec.ready) return;
+    volume(v) {
+      if (!yt.ready) return;
       const n = Math.round(clamp(v, 0, 1) * 100);
-      if (n !== rec.vol) { rec.vol = n; try { rec.player.setVolume(n); } catch (e) { /* ignore */ } }
+      if (n !== yt.vol) { yt.vol = n; try { yt.player.setVolume(n); } catch (e) { /* ignore */ } }
     }
   };
 
-  function ytOnState(s, e) {
+  function ytOnState(e) {
     const YTS = window.YT && window.YT.PlayerState;
-    const rec = ytPlayers[s.id];
-    if (!YTS || !rec) return;
-    const mine = state.active === s.id;
+    if (!YTS) return;
+    const s = ytActive();
     if (e.data === YTS.PLAYING) {
-      if (!mine || !state.power) { try { rec.player.pauseVideo(); } catch (err) { /* ignore */ } return; }
-      rec.errors = 0;
+      if (!s || !state.power) { try { yt.player.pauseVideo(); } catch (err) { /* ignore */ } return; }
+      yt.unlocked = true;
+      yt.errors = 0;
       state.needsTap = false;
-      clearYtTimers(rec);
-      if (rec.started === "loading") {
-        rec.started = "on";
-        try { rec.player.setShuffle(true); rec.player.setLoop(true); } catch (err) { /* ignore */ }
-      }
+      clearTimeout(yt.tapTimer);
       readTrack();
       clearInterval(ytPoll);
       ytPoll = setInterval(readTrack, 3000);
       setStatus(s.id, "playing");
       update();
+    } else if (e.data === YTS.ENDED) {
+      if (s && state.power) ytEngine.advance(s);
     } else if (e.data === YTS.PAUSED) {
-      // paused from inside the player (a tap on the artwork): treat it as switching off
-      if (mine && state.power && state.status[s.id] === "playing") togglePower(false);
+      // paused from the player itself: treat it as switching the radio off
+      if (s && state.power && state.status[s.id] === "playing") togglePower(false);
     }
   }
 
-  function ytOnError(s) {
-    const rec = ytPlayers[s.id];
-    if (!rec || state.active !== s.id) return;
-    rec.errors++;
-    if (rec.errors > 6) { ytGiveUp(s); return; }
-    try { rec.player.nextVideo(); } catch (e) { /* ignore */ }   // skip songs that can't be embedded
+  function ytOnError() {
+    const s = ytActive();
+    if (!s || !state.power) return;
+    yt.errors++;
+    if (yt.errors > 8) { setStatus(s.id, "error"); update(); return; }
+    ytEngine.advance(s);                    // skip songs that can't be played here
   }
 
   function readTrack() {
-    const s = state.active && byId(state.active);
-    const rec = s && ytPlayers[s.id];
-    if (!rec || !rec.ready) return;
+    if (!yt.ready || !ytActive()) return;
     try {
-      const d = rec.player.getVideoData() || {};
+      const d = yt.player.getVideoData() || {};
       if (d.video_id && d.video_id !== state.track.id) {
         state.track = {
           id: d.video_id,
@@ -984,8 +1092,7 @@
     const s = byId(id);
     setActive(null);
     if (s.kind === "youtube") {
-      usingFallback[id] = false;
-      destroyPlayer(id);
+      delete queues[id];                 // read its playlists afresh
       if (ytApiFailed) ytApiFailed = false;
     }
     update();
@@ -1142,11 +1249,12 @@
     el.device.dataset.status = deviceStatus;
     el.device.dataset.kind = s.kind;
     el.device.dataset.station = s.id;
+    el.device.dataset.tap = state.needsTap && state.power ? "1" : "0";
 
     // screen: the station's cover, or its own YouTube player once music is playing
     for (const id in covers) covers[id].classList.toggle("is-shown", id === s.id);
-    for (const id in ytPlayers) ytPlayers[id].layer.classList.toggle("is-shown", id === s.id);
-    const showPlayer = s.kind === "youtube" && here && state.power && !!ytPlayers[s.id] &&
+    if (yt.layer) yt.layer.classList.toggle("is-shown", s.kind === "youtube");
+    const showPlayer = s.kind === "youtube" && here && state.power && !!yt.layer &&
       (st === "playing" || state.needsTap);
     el.screen.classList.toggle("show-player", showPlayer);
     el.hint.hidden = !(state.needsTap && here && state.power);
@@ -1180,7 +1288,7 @@
       sub = state.track.artist;
     } else {
       label = "On this station";
-      title = `A shuffle of ${s.trackCount || "many"} songs`;
+      title = s.shuffleLine || `A shuffle of ${s.trackCount || "many"} songs`;
       sub = s.albumLine || "";
     }
     setText(el.nowLabel, label);
@@ -1262,8 +1370,10 @@
 
   setInterval(() => { tickSleep(); render(); }, 15000);
 
-  // load YouTube's player code in the background so the first tune-in is quick
+  // load YouTube's player code, and the last station's song list, in the
+  // background so the first tune-in is quick
   loadYouTubeAPI();
+  setTimeout(() => warmUp(startStation), 1500);
 
   // handy for checking things from the browser console
   window.dial = { state, tuneTo, togglePower, render, paletteFrom, extractColors, paintBackdrop, stationPalette };
