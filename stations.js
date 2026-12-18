@@ -3,12 +3,17 @@
 
   Edit this file to change or add stations. Each station needs a unique `id`
   and its own spot on the dial between 88 and 108 (`dial`); keep stations at
-  least 1.5 apart so the tuning has room. Two kinds are supported:
+  least 1 apart so the tuning has room. Two kinds are supported:
 
-    kind: "stream"   any direct HTTPS radio stream (MP3 or AAC), via `streams`
+    kind: "stream"   any direct HTTPS radio stream (MP3 or AAC), via `streams`.
+                     These keep playing when a phone locks or you switch apps.
+                     Optional `nowPlaying` reads the current song:
+                       { from: "somafm", channel: "indiepop" }
+                       { from: "radioparadise", chan: 2 }
     kind: "youtube"  a YouTube playlist ID, played on shuffle, via `playlist`
                      (optional `fallbackPlaylist` is tried if the first won't play),
-                     or several playlists mixed together, via `sources`
+                     or several playlists mixed together, via `sources`.
+                     YouTube stops these when a phone's screen locks.
 
   name        full name, shown on the radio and in the station list
   short       label on the preset key
@@ -19,7 +24,7 @@
   backdrop    page colors while the station plays without album art
 
   Stations appear on the presets in the order they're listed here. Number keys
-  1–9 and 0 follow the same order.
+  1–9 and 0 pick the first ten.
 */
 window.DIAL_STATIONS = [
   /* ───────── Grand Theft Auto VI ───────── */
@@ -164,10 +169,10 @@ window.DIAL_STATIONS = [
     linkLabel: "Open on YouTube"
   },
 
-  /* ───────── More stations ───────── */
+  /* ───────── Mixes ───────── */
   {
     id: "mirrorpark",
-    group: "More stations",
+    group: "Mixes",
     name: "Radio Mirror Park",
     short: "Mirror Park",
     numeral: "88.9",
@@ -190,36 +195,8 @@ window.DIAL_STATIONS = [
     linkLabel: "Open on YouTube"
   },
   {
-    id: "bagel",
-    group: "More stations",
-    name: "BAGeL Radio",
-    short: "BAGeL",
-    numeral: "102.5",
-    dial: 102.5,
-    tagline: "Alternative rock, live",
-    kind: "stream",
-    // BAGeL Radio's own stream, AAC first, MP3 as a backup
-    streams: [
-      "https://ais-sa3.cdnstream1.com/2606_128.aac",
-      "https://ais-sa3.cdnstream1.com/2606_128.mp3"
-    ],
-    city: "New York",
-    timeZone: "America/New_York",
-    colors: ["#34343A", "#C9962E"],
-    art: { word: "BAGeL", num: "Radio", place: "New York" },
-    artwork: "assets/art-bagel.png",
-    backdrop: ["#3A3A42", "#8A6418"],
-    description:
-      "Hand-picked alternative and indie rock around the clock: post-punk, garage, noise pop and new finds, from a library of thousands of songs.",
-    source: "Live stream from BAGeL Radio.",
-    link: "https://bagelradio.com/listen",
-    linkLabel: "Open BAGeL Radio",
-    errorText:
-      "BAGeL Radio isn\u2019t reaching this browser. Check your connection, then try again."
-  },
-  {
     id: "daydream",
-    group: "More stations",
+    group: "Mixes",
     name: "Daydream",
     short: "Daydream",
     numeral: "104.1",
@@ -276,9 +253,158 @@ window.DIAL_STATIONS = [
     link: "https://www.youtube.com/playlist?list=PLjEzkefY3NzR7xcuUaePU3b-fUcaiDOZ5",
     linkLabel: "Open Songs of Her\u2019s on YouTube"
   },
+  /* ───────── Live radio: keeps playing with the screen off ───────── */
+  {
+    id: "bagel",
+    group: "Live radio",
+    name: "BAGeL Radio",
+    short: "BAGeL",
+    numeral: "102.5",
+    dial: 102.5,
+    tagline: "Alternative rock, live",
+    kind: "stream",
+    // BAGeL Radio's own stream, AAC first, MP3 as a backup
+    streams: [
+      "https://ais-sa3.cdnstream1.com/2606_128.aac",
+      "https://ais-sa3.cdnstream1.com/2606_128.mp3"
+    ],
+    city: "New York",
+    timeZone: "America/New_York",
+    colors: ["#34343A", "#C9962E"],
+    art: { word: "BAGeL", num: "Radio", place: "New York" },
+    artwork: "assets/art-bagel.png",
+    backdrop: ["#3A3A42", "#8A6418"],
+    description:
+      "Hand-picked alternative and indie rock around the clock: post-punk, garage, noise pop and new finds, from a library of thousands of songs.",
+    source: "Live stream from BAGeL Radio.",
+    link: "https://bagelradio.com/listen",
+    linkLabel: "Open BAGeL Radio",
+    errorText:
+      "BAGeL Radio isn\u2019t reaching this browser. Check your connection, then try again."
+  },
+  {
+    id: "indiepop",
+    group: "Live radio",
+    name: "Indie Pop Rocks!",
+    short: "Indie Pop",
+    numeral: "105.4",
+    dial: 105.4,
+    tagline: "Indie pop, old and new",
+    kind: "stream",
+    // SomaFM's own streams: AAC first, MP3 backups on two servers
+    streams: [
+      "https://ice2.somafm.com/indiepop-128-aac",
+      "https://ice1.somafm.com/indiepop-128-mp3",
+      "https://ice4.somafm.com/indiepop-128-mp3"
+    ],
+    // where the radio reads the song that's playing
+    nowPlaying: { from: "somafm", channel: "indiepop" },
+    city: "San Francisco",
+    timeZone: "America/Los_Angeles",
+    colors: ["#F2A07B", "#4C9C9A"],
+    art: { word: "Indie Pop", num: "Rocks!", place: "SomaFM" },
+    artwork: "assets/art-indiepop.png",
+    backdrop: ["#B4623F", "#2F7472"],
+    description:
+      "Jangly guitars, bedroom pop and indie favorites, old and new. The closest live match to Daydream.",
+    source: "Live stream from SomaFM, listener-supported with no ads.",
+    link: "https://somafm.com/indiepop/",
+    linkLabel: "Open on SomaFM",
+    errorText:
+      "Indie Pop Rocks! isn\u2019t reaching this browser. Check your connection, then try again."
+  },
+  {
+    id: "u80s",
+    group: "Live radio",
+    name: "Underground 80s",
+    short: "80s",
+    mark: "Underground 80s",
+    numeral: "97.1",
+    dial: 97.1,
+    tagline: "Synth pop and new wave",
+    kind: "stream",
+    streams: [
+      "https://ice2.somafm.com/u80s-128-aac",
+      "https://ice1.somafm.com/u80s-128-mp3",
+      "https://ice4.somafm.com/u80s-128-mp3"
+    ],
+    nowPlaying: { from: "somafm", channel: "u80s" },
+    city: "San Francisco",
+    timeZone: "America/Los_Angeles",
+    colors: ["#D84BD1", "#2AA7C9"],
+    art: { word: "Underground", num: "80s", place: "SomaFM" },
+    artwork: "assets/art-u80s.png",
+    backdrop: ["#8E2C8A", "#1D6F86"],
+    description:
+      "Early-\u201980s synth pop and new wave, mostly from the UK. A live stand-in for Flash FM and Vice City FM.",
+    source: "Live stream from SomaFM, listener-supported with no ads.",
+    link: "https://somafm.com/u80s/",
+    linkLabel: "Open on SomaFM",
+    errorText:
+      "Underground 80s isn\u2019t reaching this browser. Check your connection, then try again."
+  },
+  {
+    id: "rprock",
+    group: "Live radio",
+    name: "Radio Paradise Rock Mix",
+    short: "RP Rock",
+    numeral: "99.4",
+    dial: 99.4,
+    tagline: "Classic and modern rock",
+    kind: "stream",
+    // Radio Paradise's own streams: MP3 192k, then AAC 320k and 128k
+    streams: [
+      "https://stream.radioparadise.com/rock-192",
+      "https://stream.radioparadise.com/rock-320",
+      "https://stream.radioparadise.com/rock-128"
+    ],
+    nowPlaying: { from: "radioparadise", chan: 2 },
+    city: "Eureka, California",
+    timeZone: "America/Los_Angeles",
+    colors: ["#C2412F", "#2E2E33"],
+    art: { word: "Rock", num: "Mix", place: "Radio Paradise" },
+    artwork: "assets/art-rprock.png",
+    backdrop: ["#8F2F23", "#3A3A40"],
+    description:
+      "Classic and newer rock, sequenced by hand so one song runs into the next. The live pick when you\u2019d play V-Rock.",
+    source: "Live stream from Radio Paradise, listener-supported with no ads.",
+    link: "https://radioparadise.com/",
+    linkLabel: "Open Radio Paradise",
+    errorText:
+      "Radio Paradise isn\u2019t reaching this browser. Check your connection, then try again."
+  },
+  {
+    id: "bootliquor",
+    group: "Live radio",
+    name: "Boot Liquor",
+    short: "Boot Liquor",
+    numeral: "91.6",
+    dial: 91.6,
+    tagline: "Americana and alt-country",
+    kind: "stream",
+    streams: [
+      "https://ice2.somafm.com/bootliquor-128-aac",
+      "https://ice1.somafm.com/bootliquor-128-mp3",
+      "https://ice1.somafm.com/bootliquor-320-mp3"
+    ],
+    nowPlaying: { from: "somafm", channel: "bootliquor" },
+    city: "San Francisco",
+    timeZone: "America/Los_Angeles",
+    colors: ["#D19A4C", "#6E3F27"],
+    art: { word: "Boot Liquor", num: "", place: "SomaFM" },
+    artwork: "assets/art-bootliquor.png",
+    backdrop: ["#8C5A1E", "#5C3020"],
+    description:
+      "Americana, alt-country and roots music. The live answer to Back Country Radio.",
+    source: "Live stream from SomaFM, listener-supported with no ads.",
+    link: "https://somafm.com/bootliquor/",
+    linkLabel: "Open on SomaFM",
+    errorText:
+      "Boot Liquor isn\u2019t reaching this browser. Check your connection, then try again."
+  },
   {
     id: "magic",
-    group: "More stations",
+    group: "Live radio",
     name: "Magic 106.7",
     short: "Magic",
     numeral: "106.7",
@@ -312,3 +438,10 @@ window.DIAL_STATIONS = [
       "Magic 106.7 isn\u2019t reaching this browser. Audacy streams it only to listeners in the US."
   }
 ];
+
+/* A line under a group's heading in the station list (optional). */
+window.DIAL_GROUPS = {
+  "Live radio": {
+    note: "Live stations keep playing when you lock your phone or switch apps."
+  }
+};

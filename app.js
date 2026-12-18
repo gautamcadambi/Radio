@@ -12,6 +12,11 @@
   // Set to "" to turn it off; the page then falls back to each station's own colors.
   const COLOR_PROXY = "https://images.weserv.nl/?w=96&url=";
   const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+  const UA = navigator.userAgent || "";
+  const IOS = /iP(hone|ad|od)/.test(UA) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const TOUCH = IOS || window.matchMedia("(pointer: coarse)").matches;
+  // opened from an iPhone's Home Screen as a web app (iOS stops audio when you leave those)
+  const HOME_SCREEN_APP = IOS && (navigator.standalone === true || window.matchMedia("(display-mode: standalone)").matches);
 
   const $ = (sel, root = document) => root.querySelector(sel);
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -37,7 +42,7 @@
     glide: null,           // needle animation in progress
     dragging: false,
     needsTap: false,       // YouTube on phones sometimes wants a tap on the player itself
-    track: { id: "", title: "", artist: "" },
+    track: { id: "", title: "", artist: "", album: "", art: "" },
     sleepIndex: 0,
     sleepAt: 0
   };
@@ -97,7 +102,15 @@
     covers[s.id] = c;
   });
 
-  const keyFor = i => (i < 9 ? String(i + 1) : i === 9 ? "0" : "");
+  // the album cover, over a blur of itself, for live stations that share one
+  const screenArt = document.createElement("div");
+  screenArt.className = "screen-art";
+  screenArt.innerHTML = `<div class="screen-art-blur"></div><img class="screen-art-img" alt="" decoding="async" referrerpolicy="no-referrer">`;
+  const screenArtImg = $(".screen-art-img", screenArt);
+  screenArtImg.addEventListener("load", () => { screenArt.classList.add("is-loaded"); });
+  screenArtImg.addEventListener("error", () => { screenArt.classList.remove("is-loaded"); });
+  el.screen.insertBefore(screenArt, el.hint);
+
   const presetBtns = {};
   STATIONS.forEach((s, i) => {
     const b = document.createElement("button");
@@ -106,7 +119,7 @@
     b.dataset.id = s.id;
     b.setAttribute("aria-pressed", "false");
     b.setAttribute("aria-label", `Preset ${i + 1}, ${s.name}`);
-    b.innerHTML = `<span class="preset-num" aria-hidden="true">${keyFor(i) || i + 1}</span><span class="preset-name" aria-hidden="true">${esc(s.short || s.name)}</span>`;
+    b.innerHTML = `<span class="preset-num" aria-hidden="true">${i + 1}</span><span class="preset-name" aria-hidden="true">${esc(s.short || s.name)}</span>`;
     b.addEventListener("click", () => tuneTo(s.id));
     el.presets.appendChild(b);
     presetBtns[s.id] = b;
@@ -134,7 +147,13 @@
     if (!g) {
       const section = document.createElement("section");
       section.className = "station-group";
-      section.innerHTML = `<h3>${esc(name)}</h3><div class="station-grid"></div>`;
+      const info = (window.DIAL_GROUPS || {})[name] || {};
+      let note = info.note || "";
+      if (note && HOME_SCREEN_APP && STATIONS.some(x => x.group === name && x.kind === "stream")) {
+        note += " On iPhone that works in Safari: apps added to the Home Screen stop when you leave them.";
+      }
+      section.innerHTML = `<h3>${esc(name)}</h3>` + (note ? `<p class="group-note">${esc(note)}</p>` : "") +
+        `<div class="station-grid"></div>`;
       el.list.appendChild(section);
       g = { name, grid: $(".station-grid", section) };
       groups.push(g);
@@ -295,6 +314,7 @@
   let ac = null, noiseGain = null, lastStatic = -1, suspendTimer = 0;
 
   function ensureAudio() {
+    try { if (navigator.audioSession) navigator.audioSession.type = "playback"; } catch (e) { /* older Safari */ }
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return;
     if (!ac) {
@@ -348,10 +368,11 @@
 
   const audio = el.audio;
   let streamWanted = null, streamIndex = 0, streamTimer = 0;
+  const streamFailed = new Set();     // live stations that couldn't connect this visit
 
   // iPhones are happiest with MP3, so try a station's MP3 stream first there
   const streamsFor = s => (IOS
-    ? s.streams.slice().sort((a, b) => /\.mp3(\?|$)/i.test(b) - /\.mp3(\?|$)/i.test(a))
+    ? s.streams.slice().sort((a, b) => /[.-]mp3(\?|$)/i.test(b) - /[.-]mp3(\?|$)/i.test(a))
     : s.streams);
 
   const streamEngine = {
@@ -383,7 +404,11 @@
     fail(s) {
       if (streamIndex < streamsFor(s).length - 1) { streamIndex++; this.connect(s); return; }
       this.halt();
+      stopNowPlaying();
+      streamFailed.add(s.id);
       setStatus(s.id, "error");
+      // keep the lock screen controls, so you can skip to a station that works
+      setMediaSession(s, true, "paused");
       update();
     },
     halt() {
@@ -395,6 +420,7 @@
     stop(s) {
       streamWanted = null;
       this.halt();
+      stopNowPlaying();
       setStatus(s.id, "idle");
     },
     volume(v) {
@@ -407,9 +433,19 @@
     const s = streamWanted && byId(streamWanted);
     if (!s) return;
     clearTimeout(streamTimer);
+    streamFailed.delete(s.id);
     setStatus(s.id, "playing");
-    setMediaSession(s);
+    setMediaSession(s, document.hidden);
+    startNowPlaying();
     update();
+  });
+  // Paused by the phone rather than by the radio: a call, Siri, another app
+  // taking over the sound, or iOS closing a Home Screen app. Show it as off,
+  // so the lock screen's play button starts the station again.
+  audio.addEventListener("pause", () => {
+    const s = streamWanted && byId(streamWanted);
+    if (!s || state.status[s.id] !== "playing" || audio.ended) return;
+    togglePower(false);
   });
   audio.addEventListener("error", () => {
     const s = streamWanted && byId(streamWanted);
@@ -420,6 +456,77 @@
     if (s) streamEngine.connect(s);
   });
 
+  /* ───────── what's on the live stations ─────────
+     Some live stations publish the song they're playing. While one of them
+     plays, the radio reads it every 25 seconds. If a station's list can't be
+     read three times running, the radio stops asking for this visit. */
+
+  const NP_EVERY = 25000;
+  const npMisses = {};
+  let npTimer = 0, npBusy = false;
+
+  const httpsOnly = url => (/^https:\/\//i.test(url || "") ? url : "");
+
+  function fetchJSON(url) {
+    const ctl = window.AbortController ? new AbortController() : null;
+    const timer = setTimeout(() => ctl && ctl.abort(), 8000);
+    return fetch(url, { cache: "no-store", referrerPolicy: "no-referrer", signal: ctl ? ctl.signal : undefined })
+      .then(r => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); })
+      .finally(() => clearTimeout(timer));
+  }
+
+  const npReaders = {
+    async somafm(cfg) {
+      const d = await fetchJSON(`https://api.somafm.com/songs/${encodeURIComponent(cfg.channel)}.json`);
+      const t = d && Array.isArray(d.songs) ? d.songs[0] : null;
+      return t && t.title ? { title: t.title, artist: t.artist || "", album: t.album || "", art: httpsOnly(t.albumArt) } : null;
+    },
+    async radioparadise(cfg) {
+      const d = await fetchJSON(`https://api.radioparadise.com/api/now_playing?chan=${encodeURIComponent(cfg.chan || 0)}`);
+      return d && d.title
+        ? { title: d.title, artist: d.artist || "", album: d.album || "", art: httpsOnly(d.cover_med || d.cover) }
+        : null;
+    }
+  };
+
+  async function readNowPlaying() {
+    const s = state.active && byId(state.active);
+    if (!s || s.kind !== "stream" || !s.nowPlaying || state.status[s.id] !== "playing") return;
+    const read = npReaders[s.nowPlaying.from];
+    if (!read || npBusy || (npMisses[s.id] || 0) >= 3) return;
+    npBusy = true;
+    try {
+      const t = await read(s.nowPlaying);
+      npMisses[s.id] = 0;
+      if (!t || state.active !== s.id || state.status[s.id] !== "playing") return;
+      const id = `${t.artist}\u2014${t.title}`;
+      const changed = id !== state.track.id;
+      if (changed) {
+        state.track = { id, title: t.title, artist: t.artist, album: t.album, art: t.art };
+        render();
+      }
+      // while the phone is locked the lock screen keeps the station's name:
+      // the page may be asleep, and a song shown there could go stale
+      if (!document.hidden && (changed || mediaStationOnly)) setMediaSession(s);
+    } catch (e) {
+      npMisses[s.id] = (npMisses[s.id] || 0) + 1;
+    } finally {
+      npBusy = false;
+    }
+  }
+
+  function startNowPlaying() {
+    clearInterval(npTimer);
+    const s = state.active && byId(state.active);
+    if (!s || !s.nowPlaying) return;
+    readNowPlaying();
+    npTimer = setInterval(readNowPlaying, NP_EVERY);
+  }
+  function stopNowPlaying() {
+    clearInterval(npTimer);
+    npTimer = 0;
+  }
+
   /* ───────── engine: YouTube ─────────
      One player plays every YouTube station. Each station's playlists are read
      once, by a small hidden helper, into lists of song IDs, and the radio picks
@@ -427,9 +534,6 @@
      shuffle is real, and on an iPhone one tap on the artwork starts the music
      for the rest of the visit. */
 
-  const UA = navigator.userAgent || "";
-  const IOS = /iP(hone|ad|od)/.test(UA) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-  const TOUCH = IOS || window.matchMedia("(pointer: coarse)").matches;
   const ytOrigin = /^https?:$/.test(location.protocol) ? location.origin : "";
 
   let ytApiReady = false, ytApiFailed = false, ytApiLoading = false, ytPoll = 0;
@@ -995,20 +1099,24 @@
     });
   }
 
+  // colors of any cover image; through the proxy if its server won't let the page read it
   const artCache = new Map();
-  async function artFor(videoId) {
-    if (artCache.has(videoId)) return artCache.get(videoId);
-    const thumb = `https://i.ytimg.com/vi/${encodeURIComponent(videoId)}/mqdefault.jpg`;
-    const sources = [thumb];
-    if (COLOR_PROXY) sources.push(COLOR_PROXY + encodeURIComponent(`i.ytimg.com/vi/${videoId}/mqdefault.jpg`));
-    let colors = null;
-    for (const src of sources) {
-      try { colors = extractColors(await loadImage(src)); break; } catch (e) { /* try the next */ }
-    }
-    const result = { colors, img: thumb };
-    artCache.set(videoId, result);
-    return result;
+  function artFrom(url) {
+    if (artCache.has(url)) return artCache.get(url);
+    const job = (async () => {
+      const sources = [url];
+      if (COLOR_PROXY) sources.push(COLOR_PROXY + encodeURIComponent(url.replace(/^https?:\/\//i, "")));
+      let colors = null;
+      for (const src of sources) {
+        try { colors = extractColors(await loadImage(src)); break; } catch (e) { /* try the next */ }
+      }
+      return { colors, img: url };
+    })();
+    if (artCache.size > 60) artCache.delete(artCache.keys().next().value);
+    artCache.set(url, job);
+    return job;
   }
+  const thumbFor = videoId => `https://i.ytimg.com/vi/${encodeURIComponent(videoId)}/mqdefault.jpg`;
 
   const stationPalette = s => {
     const [a, b] = s.backdrop || s.colors || ["#3A3A3C", "#1C1C1E"];
@@ -1046,12 +1154,16 @@
   el.themeMetas.forEach(m => { m.dataset.default = m.getAttribute("content"); });
 
   function updateBackdrop() {
-    let key = null, station = null, videoId = null;
+    let key = null, station = null, coverUrl = null;
     if (state.power) {
       station = state.active ? byId(state.active) : shownStation();
-      if (station.kind === "youtube" && state.active === station.id && state.track.id) {
-        videoId = state.track.id;
-        key = `yt:${videoId}`;
+      const mine = state.active === station.id;
+      if (station.kind === "youtube" && mine && state.track.id) {
+        coverUrl = thumbFor(state.track.id);
+        key = `yt:${state.track.id}`;
+      } else if (station.kind === "stream" && mine && state.status[station.id] === "playing" && state.track.art) {
+        coverUrl = state.track.art;
+        key = `art:${state.track.art}`;
       } else {
         key = `st:${station.id}`;
       }
@@ -1059,9 +1171,9 @@
     if (key === backdropKey) return;
     backdropKey = key;
     if (!key) { clearBackdrop(); return; }
-    if (!videoId) { paintBackdrop(stationPalette(station)); return; }
+    if (!coverUrl) { paintBackdrop(stationPalette(station)); return; }
     // keep the current colors until the new artwork has been read
-    artFor(videoId).then(({ colors, img }) => {
+    artFrom(coverUrl).then(({ colors, img }) => {
       if (backdropKey !== key) return;
       const pal = colors ? paletteFrom(colors.primary, colors.secondary) : stationPalette(station);
       paintBackdrop(pal, img);
@@ -1079,7 +1191,11 @@
     if (prev) engineFor(prev).stop(prev);
     state.active = id || null;
     state.needsTap = false;
-    state.track = { id: "", title: "", artist: "" };
+    // YouTube shows its own song on the lock screen; drop the live station's
+    if (id && byId(id).kind === "youtube" && "mediaSession" in navigator) {
+      try { navigator.mediaSession.metadata = null; } catch (e) { /* ignore */ }
+    }
+    state.track = { id: "", title: "", artist: "", album: "", art: "" };
     if (id) {
       const s = byId(id);
       engineFor(s).start(s);
@@ -1148,14 +1264,25 @@
   let raf = 0;
   const ease = t => (t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
 
+  // on phones the presets scroll sideways; bring the chosen one into view
+  function revealPreset(id) {
+    const b = presetBtns[id], box = el.presets;
+    if (!b || box.scrollWidth <= box.clientWidth + 1) return;
+    const r = b.getBoundingClientRect(), br = box.getBoundingClientRect();
+    const behavior = reduceMotion.matches ? "auto" : "smooth";
+    if (r.left < br.left + 12) box.scrollBy({ left: r.left - br.left - 18, behavior });
+    else if (r.right > br.right - 12) box.scrollBy({ left: r.right - br.right + 18, behavior });
+  }
+
   function tuneTo(id, { powerOn = true } = {}) {
     const s = byId(id);
     if (!s) return;
+    if (!document.hidden) revealPreset(id);
     ensureAudio();
     if (powerOn) state.power = true;
     cancelAnimationFrame(raf);
     const from = state.freq, to = s.dial, dist = Math.abs(to - from);
-    if (dist < 0.01 || reduceMotion.matches) {
+    if (dist < 0.01 || reduceMotion.matches || document.hidden) {
       state.glide = null;
       state.freq = to;
       update();
@@ -1188,8 +1315,19 @@
     state.glide = null;
   }
 
-  function stepStation(dir) {
+  function stepStation(dir, { liveOnly = false } = {}) {
     const cur = shownStation();
+    if (liveOnly) {
+      // from the lock screen: YouTube won't start in the background, so skip
+      // to the next live station, wrapping around the dial
+      let live = byDial.filter(x => x.kind === "stream" && (x === cur || !streamFailed.has(x.id)));
+      if (live.length < 2) live = byDial.filter(x => x.kind === "stream");
+      if (!live.length) return;
+      const after = dir > 0 ? live.find(x => x.dial > cur.dial) || live[0]
+                            : live.slice().reverse().find(x => x.dial < cur.dial) || live[live.length - 1];
+      if (after !== cur) tuneTo(after.id, { powerOn: true });
+      return;
+    }
     const i = byDial.indexOf(cur);
     const next = byDial[clamp(i + dir, 0, byDial.length - 1)];
     if (next !== cur || Math.abs(cur.dial - state.freq) > 0.01) tuneTo(next.id, { powerOn: state.power });
@@ -1339,17 +1477,29 @@
   });
 
   /* lock screen and headphone controls (for the live streams) */
-  function setMediaSession(s) {
+
+  // stationOnly: show the station rather than the song. Used when the phone
+  // locks, because the page may sleep and the song shown would go stale.
+  let mediaStationOnly = true;
+  function setMediaSession(s, stationOnly = false, playback = "playing") {
     if (!("mediaSession" in navigator) || !window.MediaMetadata) return;
     try {
+      const t = !stationOnly && state.active === s.id && state.track.title ? state.track : null;
       const show = currentShow(s, zoned(s));
-      navigator.mediaSession.metadata = new MediaMetadata({
+      const stationArt = s.artwork ? [{ src: s.artwork, sizes: "512x512", type: "image/png" }] : [];
+      navigator.mediaSession.metadata = new MediaMetadata(t ? {
+        title: t.title,
+        artist: t.artist,
+        album: s.name,
+        artwork: t.art ? [{ src: t.art, sizes: "500x500" }] : stationArt
+      } : {
         title: show ? show.show : s.name,
-        artist: s.name,
-        album: taglineFor(s),
-        artwork: s.artwork ? [{ src: s.artwork, sizes: "512x512", type: "image/png" }] : []
+        artist: show ? s.name : taglineFor(s),
+        album: show ? taglineFor(s) : "",
+        artwork: stationArt
       });
-      navigator.mediaSession.playbackState = "playing";
+      mediaStationOnly = !t;
+      navigator.mediaSession.playbackState = playback;
     } catch (e) { /* ignore */ }
   }
   if ("mediaSession" in navigator) {
@@ -1357,9 +1507,17 @@
     h("play", () => togglePower(true));
     h("pause", () => togglePower(false));
     h("stop", () => togglePower(false));
-    h("nexttrack", () => stepStation(1));
-    h("previoustrack", () => stepStation(-1));
+    h("nexttrack", () => stepStation(1, { liveOnly: document.hidden }));
+    h("previoustrack", () => stepStation(-1, { liveOnly: document.hidden }));
   }
+
+  // leaving the page: the lock screen shows the station; back again: the song
+  document.addEventListener("visibilitychange", () => {
+    const s = state.active && byId(state.active);
+    if (!s || s.kind !== "stream" || state.status[s.id] !== "playing") return;
+    if (document.hidden) setMediaSession(s, true);
+    else { setMediaSession(s); readNowPlaying(); }
+  });
 
   /* ───────── drawing the state ───────── */
 
@@ -1387,6 +1545,14 @@
       (st === "playing" || state.needsTap);
     el.screen.classList.toggle("show-player", showPlayer);
     el.hint.hidden = !(state.needsTap && here && state.power);
+    const cover = s.kind === "stream" && here && state.power && st === "playing" ? state.track.art : "";
+    if (cover && screenArt.dataset.src !== cover) {
+      screenArt.dataset.src = cover;
+      screenArt.classList.remove("is-loaded");
+      $(".screen-art-blur", screenArt).style.backgroundImage = `url("${cover.replace(/["\\]/g, "")}")`;
+      screenArtImg.src = cover;
+    }
+    screenArt.classList.toggle("is-shown", !!cover);
 
     // headline
     setText(el.numeral, s.numeral || "");
@@ -1405,7 +1571,11 @@
 
     // what's on
     let label = "", title = "", sub = "";
-    if (s.kind === "stream") {
+    if (s.kind === "stream" && here && state.power && st === "playing" && state.track.title) {
+      label = "Now playing";
+      title = state.track.title;
+      sub = state.track.artist;
+    } else if (s.kind === "stream") {
       const z = zoned(s);
       const show = currentShow(s, z);
       label = "On air";
@@ -1445,7 +1615,11 @@
     if (state.power) {
       if (!state.active) hint = "Between stations.";
       else if (st === "connecting") hint = state.needsTap ? "Tap the artwork to start." : `Tuning in to ${s.name}\u2026`;
-      else if (st === "playing") hint = s.kind === "youtube" ? "Shuffle is on. Songs keep coming." : `Streaming live from ${s.city || "the station"}.`;
+      else if (st === "playing") {
+        if (s.kind === "youtube") hint = TOUCH ? "Shuffle is on. YouTube stops this when your screen locks." : "Shuffle is on. Songs keep coming.";
+        else if (HOME_SCREEN_APP) hint = "Live. To keep it playing in your pocket, open Dial in Safari.";
+        else hint = TOUCH ? "Live. Keeps playing with the screen off." : `Streaming live from ${s.city || "the station"}.`;
+      }
       else if (st === "error") hint = "";
     }
     setText(el.powerHint, hint);
@@ -1479,7 +1653,7 @@
     let docTitle = "Dial";
     if (state.power && state.active && state.status[state.active] === "playing") {
       const a = byId(state.active);
-      docTitle = a.kind === "youtube" && state.track.title
+      docTitle = state.track.title
         ? `${state.track.title} \u2013 ${a.name}`
         : `${a.name} \u2013 Dial`;
     }
@@ -1505,5 +1679,5 @@
   setTimeout(() => warmUp(startStation), 1500);
 
   // handy for checking things from the browser console
-  window.dial = { state, tuneTo, togglePower, render, paletteFrom, extractColors, paintBackdrop, stationPalette };
+  window.dial = { state, tuneTo, togglePower, stepStation, render, paletteFrom, extractColors, paintBackdrop, stationPalette };
 })();
