@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Dial</title>
+  <meta name="description" content="A small radio: GTA VI music from Vice City, Radio Mirror Park from Los Santos, and Magic 106.7 live from Boston.">
+  <meta name="theme-color" content="#F5F5F7" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+  <meta property="og:title" content="Dial">
+  <meta property="og:description" content="GTA VI Radio, Magic 106.7 and Radio Mirror Park, on one dial.">
+  <meta property="og:image" content="assets/art-gta6.png">
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+  <link rel="preload" href="assets/fonts/inter-var.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="backdrop" id="backdrop" aria-hidden="true">
+    <div class="bd-layer"><div class="bd-art"></div></div>
+    <div class="bd-layer"><div class="bd-art"></div></div>
+  </div>
+
+  <header class="nav">
+    <div class="nav-inner">
+      <a class="brand" href="./" aria-label="Dial, home">
+        <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true">
+          <rect x="1" y="3" width="22" height="18" rx="5" fill="currentColor"/>
+          <g stroke="var(--brand-cut)" stroke-width="1.4" stroke-linecap="round">
+            <path d="M5.5 9v3M8.5 9v2M11.5 9v3M17.5 9v3"/>
+          </g>
+          <rect x="13.6" y="6.5" width="1.8" height="11" rx=".9" fill="#FF3B30"/>
+        </svg>
+        <span>Dial</span>
+      </a>
+      <nav class="nav-links" aria-label="Sections">
+        <a href="#stations">Stations</a>
+        <a href="#about">About</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="stage" aria-label="Radio">
+      <div class="device" id="device" data-power="off">
+
+        <div class="screen" id="screen">
+          <div class="yt-layer" id="ytLayer"><div id="yt"></div></div>
+          <!-- station covers are added here from stations.js -->
+          <p class="screen-hint" id="screenHint" hidden>Tap the artwork to start the music.</p>
+        </div>
+
+        <div class="info">
+          <div class="info-top">
+            <span class="numeral" id="numeral" aria-hidden="true"></span>
+            <span class="status" id="status" role="status" aria-live="polite">
+              <i class="status-dot" aria-hidden="true"></i><span id="statusText">Off</span>
+            </span>
+          </div>
+          <h1 class="station-name" id="stationName"></h1>
+          <p class="tagline" id="tagline"></p>
+
+          <div class="now">
+            <p class="now-label" id="nowLabel"></p>
+            <p class="now-title" id="nowTitle"></p>
+            <p class="now-sub" id="nowSub"></p>
+          </div>
+
+          <div class="alert" id="alert" hidden>
+            <p id="alertText"></p>
+            <div class="alert-actions">
+              <button type="button" class="text-btn" id="retry">Try again</button>
+              <a class="text-btn" id="alertLink" target="_blank" rel="noopener"></a>
+            </div>
+          </div>
+
+          <div class="info-bottom">
+            <button type="button" class="power" id="power" aria-pressed="false" aria-label="Turn on">
+              <svg class="icon-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.6v12.8c0 .8.9 1.3 1.6.9l10.2-6.4c.6-.4.6-1.3 0-1.7L9.6 4.8C8.9 4.3 8 4.8 8 5.6z" fill="currentColor"/></svg>
+              <svg class="icon-stop" viewBox="0 0 24 24" aria-hidden="true"><rect x="6.5" y="6.5" width="11" height="11" rx="2" fill="currentColor"/></svg>
+            </button>
+            <p class="power-hint" id="powerHint">Press play, or drag the dial to tune.</p>
+          </div>
+        </div>
+
+        <div class="dial" id="dial">
+          <div class="glass">
+            <span class="glass-band" aria-hidden="true">FM</span>
+            <span class="glass-unit" aria-hidden="true">MHz</span>
+            <span class="glass-stereo" aria-hidden="true"><i class="lamp" id="lamp"></i>stereo</span>
+            <div class="scale" id="scale" role="slider" tabindex="0"
+                 aria-label="Tuning dial" aria-valuemin="88" aria-valuemax="108" aria-valuenow="96">
+              <div class="markers" id="markers"></div>
+              <svg class="ticks" id="ticks" aria-hidden="true"></svg>
+              <div class="needle" id="needle" aria-hidden="true"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="controls">
+          <div class="presets" id="presets" role="group" aria-label="Presets"></div>
+          <div class="grille" aria-hidden="true"></div>
+          <div class="control">
+            <label class="device-label" for="volume">volume</label>
+            <input type="range" id="volume" min="0" max="100" step="1" value="80">
+          </div>
+          <div class="control">
+            <span class="device-label" id="sleepLabel">sleep</span>
+            <button type="button" class="value-btn" id="sleep" aria-describedby="sleepLabel">off</button>
+          </div>
+          <div class="control">
+            <span class="device-label" id="staticLabel">static</span>
+            <button type="button" class="value-btn" id="staticToggle" aria-pressed="true" aria-describedby="staticLabel">on</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="stations" id="stations" aria-labelledby="stationsTitle">
+      <h2 id="stationsTitle">Stations</h2>
+      <div class="station-list" id="stationList"></div>
+    </section>
+
+    <footer class="about" id="about">
+      <p>Dial is an unofficial player for listening at home. Magic 106.7 (WMJX) is an Audacy station in Boston. Grand Theft Auto VI, Grand Theft Auto V and their music belong to Rockstar Games and the artists. This site isn&rsquo;t affiliated with any of them, and it doesn&rsquo;t host any audio.</p>
+      <p>Space turns the radio on or off. Number keys change stations.</p>
+    </footer>
+  </main>
+
+  <audio id="stream" preload="none"></audio>
+  <noscript><p class="noscript">Dial needs JavaScript to play the radio.</p></noscript>
+  <script src="stations.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

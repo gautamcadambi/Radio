@@ -1,0 +1,1157 @@
+/* Dial — a small radio. No build step, no dependencies. */
+(() => {
+  "use strict";
+
+  const STATIONS = (window.DIAL_STATIONS || []).filter(s => s && s.id && typeof s.dial === "number");
+  if (!STATIONS.length) return;
+
+  const MIN = 88, MAX = 108;
+  const LOCK = 0.35;                  // MHz either side of a station where it comes in
+  const SLEEP_STEPS = [0, 15, 30, 60, 90];
+  // Used only if YouTube's thumbnail server won't let the page read colors directly.
+  // Set to "" to turn it off; the page then falls back to each station's own colors.
+  const COLOR_PROXY = "https://images.weserv.nl/?w=96&url=";
+  const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+
+  const $ = (sel, root = document) => root.querySelector(sel);
+  const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+  const byId = id => STATIONS.find(s => s.id === id);
+  const byDial = STATIONS.slice().sort((a, b) => a.dial - b.dial);
+  const esc = str => String(str ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+  /* ───────── saved settings ───────── */
+
+  const KEY = "dial.v1";
+  const loadSaved = () => { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { return {}; } };
+  const saved = loadSaved();
+  const startStation = byId(saved.station) || STATIONS[0];
+
+  const state = {
+    freq: startStation.dial,
+    power: false,
+    volume: typeof saved.volume === "number" ? clamp(saved.volume, 0, 1) : 0.8,
+    staticOn: saved.staticOn !== false,
+    active: null,          // id of the station whose audio is running
+    status: {},            // id -> idle | connecting | playing | error
+    glide: null,           // needle animation in progress
+    dragging: false,
+    needsTap: false,       // YouTube on phones sometimes wants a tap on the player itself
+    track: { id: "", title: "", artist: "" },
+    sleepIndex: 0,
+    sleepAt: 0
+  };
+  STATIONS.forEach(s => { state.status[s.id] = "idle"; });
+
+  let saveTimer = 0;
+  function save() {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => {
+      try {
+        localStorage.setItem(KEY, JSON.stringify({
+          station: shownStation().id, volume: state.volume, staticOn: state.staticOn
+        }));
+      } catch (e) { /* private mode or storage blocked */ }
+    }, 250);
+  }
+
+  /* ───────── elements ───────── */
+
+  const el = {
+    device: $("#device"), screen: $("#screen"), ytLayer: $("#ytLayer"), hint: $("#screenHint"),
+    numeral: $("#numeral"), statusText: $("#statusText"), name: $("#stationName"), tagline: $("#tagline"),
+    nowLabel: $("#nowLabel"), nowTitle: $("#nowTitle"), nowSub: $("#nowSub"),
+    alert: $("#alert"), alertText: $("#alertText"), alertLink: $("#alertLink"), retry: $("#retry"),
+    power: $("#power"), powerHint: $("#powerHint"),
+    dial: $("#dial"), scale: $("#scale"), ticks: $("#ticks"), markers: $("#markers"), needle: $("#needle"), lamp: $("#lamp"),
+    presets: $("#presets"), volume: $("#volume"), sleep: $("#sleep"), staticBtn: $("#staticToggle"),
+    list: $("#stationList"), audio: $("#stream"), backdrop: $("#backdrop"),
+    themeMetas: Array.from(document.querySelectorAll('meta[name="theme-color"]'))
+  };
+
+  /* ───────── build the UI from stations.js ───────── */
+
+  function artHTML(s) {
+    const a = s.art || {};
+    const theme = s.theme ? ` art--${esc(s.theme)}` : " art--plain";
+    const style = !s.theme && s.colors ? ` style="--a:${esc(s.colors[0])};--b:${esc(s.colors[1])}"` : "";
+    const word = a.word ?? s.short ?? s.name;
+    return `<div class="art${theme}"${style} aria-hidden="true"><div class="art-text">` +
+      `<span class="art-word" data-text="${esc(word)}">${esc(word)}</span>` +
+      `<span class="art-num">${esc(a.num ?? s.numeral ?? "")}</span>` +
+      `<span class="art-place">${esc(a.place ?? s.tagline ?? "")}</span>` +
+      `</div></div>`;
+  }
+
+  const covers = {};
+  STATIONS.forEach(s => {
+    const c = document.createElement("div");
+    c.className = "cover";
+    c.dataset.id = s.id;
+    c.innerHTML = artHTML(s);
+    el.screen.insertBefore(c, el.hint);
+    covers[s.id] = c;
+  });
+
+  const presetBtns = {};
+  STATIONS.forEach((s, i) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "preset";
+    b.dataset.id = s.id;
+    b.setAttribute("aria-pressed", "false");
+    b.setAttribute("aria-label", `Preset ${i + 1}, ${s.name}`);
+    b.innerHTML = `<span class="preset-num" aria-hidden="true">${i + 1}</span><span aria-hidden="true">${esc(s.short || s.name)}</span>`;
+    b.addEventListener("click", () => tuneTo(s.id));
+    el.presets.appendChild(b);
+    presetBtns[s.id] = b;
+  });
+
+  const markerEls = {};
+  STATIONS.forEach(s => {
+    const m = document.createElement("span");
+    m.className = "marker";
+    m.textContent = s.short || s.name;
+    m.style.left = `${pct(s.dial)}%`;
+    el.markers.appendChild(m);
+    markerEls[s.id] = m;
+  });
+
+  const cards = {};
+  STATIONS.forEach(s => {
+    const card = document.createElement("article");
+    card.className = "card";
+    card.dataset.id = s.id;
+    card.innerHTML =
+      `<div class="card-art">${artHTML(s)}</div>` +
+      `<div class="card-body">` +
+      `<h3>${esc(s.name)}</h3>` +
+      `<p class="card-desc">${esc(s.description || "")}</p>` +
+      `<p class="card-source">${esc(s.source || "")}</p>` +
+      `<button type="button" class="pill"><span class="eq" aria-hidden="true"><i></i><i></i><i></i></span><span class="pill-label">Tune in</span></button>` +
+      `</div>`;
+    const btn = $(".pill", card);
+    btn.addEventListener("click", () => {
+      if (isPlaying(s.id)) togglePower(false);
+      else tuneTo(s.id);
+    });
+    el.list.appendChild(card);
+    cards[s.id] = { card, btn, label: $(".pill-label", card) };
+  });
+
+  function pct(f) { return ((f - MIN) / (MAX - MIN)) * 100; }
+
+  /* dial ticks, drawn to the exact pixel width so they stay crisp */
+  function drawScale() {
+    const w = Math.round(el.scale.clientWidth);
+    if (!w) return;
+    const ns = "http://www.w3.org/2000/svg";
+    const svg = el.ticks;
+    svg.setAttribute("viewBox", `0 0 ${w} 52`);
+    svg.innerHTML = "";
+    const fine = w / 200 >= 3.2;            // room for 0.1 MHz ticks?
+    const labelEvery = w < 460 ? 4 : 2;
+    for (let k = 0; k <= 200; k++) {
+      const whole = k % 10 === 0, half = k % 5 === 0;
+      if (!whole && !half && !fine) continue;
+      const x = Math.round((k / 200) * (w - 1)) + 0.5;
+      const len = whole ? 16 : half ? 10 : 5;
+      const line = document.createElementNS(ns, "line");
+      line.setAttribute("x1", x); line.setAttribute("x2", x);
+      line.setAttribute("y1", 0); line.setAttribute("y2", len);
+      line.setAttribute("stroke-width", whole ? 1.25 : 1);
+      line.setAttribute("opacity", whole ? .9 : half ? .6 : .32);
+      svg.appendChild(line);
+      const mhz = MIN + k / 10;
+      if (whole && (mhz - MIN) % labelEvery === 0) {
+        const t = document.createElementNS(ns, "text");
+        t.setAttribute("x", x);
+        t.setAttribute("y", 36);
+        t.setAttribute("text-anchor", "middle");
+        t.setAttribute("opacity", .82);
+        t.textContent = String(mhz);
+        svg.appendChild(t);
+      }
+    }
+    placeNeedle();
+  }
+
+  function placeNeedle() {
+    const w = el.scale.clientWidth;
+    el.needle.style.transform = `translateX(${((state.freq - MIN) / (MAX - MIN)) * w}px)`;
+  }
+
+  /* ───────── helpers about stations ───────── */
+
+  function nearest(f) {
+    return STATIONS.reduce((a, s) => (Math.abs(s.dial - f) < Math.abs(a.dial - f) ? s : a));
+  }
+  function shownStation() {
+    return state.glide ? byId(state.glide.target) : nearest(state.freq);
+  }
+  function isPlaying(id) {
+    return state.power && state.active === id && state.status[id] === "playing";
+  }
+  function signalFor(id) {
+    const s = byId(id);
+    const x = clamp(1 - Math.abs(s.dial - state.freq) / LOCK, 0, 1);
+    return x * x * (3 - 2 * x);
+  }
+  const volCurve = v => Math.pow(v, 1.6);
+
+  function zoned(s) {
+    const tz = s.timeZone;
+    if (!tz) return null;
+    try {
+      const now = new Date();
+      const parts = {};
+      new Intl.DateTimeFormat("en-US", {
+        timeZone: tz, weekday: "short", hour: "2-digit", minute: "2-digit",
+        month: "numeric", day: "numeric", hourCycle: "h23"
+      }).formatToParts(now).forEach(p => { parts[p.type] = p.value; });
+      const days = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
+      return {
+        day: days[parts.weekday],
+        minutes: (+parts.hour % 24) * 60 + (+parts.minute),
+        month: +parts.month,
+        date: +parts.day,
+        clock: new Intl.DateTimeFormat("en-US", { timeZone: tz, hour: "numeric", minute: "2-digit" }).format(now)
+      };
+    } catch (e) { return null; }
+  }
+
+  const toMin = hhmm => { const [h, m] = hhmm.split(":").map(Number); return h * 60 + m; };
+
+  function currentShow(s, z) {
+    if (!s.schedule || !z) return null;
+    return s.schedule.find(slot =>
+      slot.days.includes(z.day) && z.minutes >= toMin(slot.start) && z.minutes < toMin(slot.end)) || null;
+  }
+
+  function taglineFor(s) {
+    const z = zoned(s);
+    if (s.seasonal && z) {
+      const md = z.month * 100 + z.date;
+      const [fm, fd] = s.seasonal.from.split("-").map(Number);
+      const [tm, td] = s.seasonal.to.split("-").map(Number);
+      const from = fm * 100 + fd, to = tm * 100 + td;
+      const inside = from <= to ? md >= from && md <= to : md >= from || md <= to;
+      if (inside) return s.seasonal.text;
+    }
+    return s.tagline || "";
+  }
+
+  /* ───────── tuning static (Web Audio, made on the fly) ───────── */
+
+  let ac = null, noiseGain = null, lastStatic = -1, suspendTimer = 0;
+
+  function ensureAudio() {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    if (!ac) {
+      try {
+        ac = new AC();
+        const len = ac.sampleRate * 2;
+        const buf = ac.createBuffer(1, len, ac.sampleRate);
+        const d = buf.getChannelData(0);
+        let b0 = 0, b1 = 0, b2 = 0;
+        for (let i = 0; i < len; i++) {
+          const w = Math.random() * 2 - 1;
+          b0 = 0.99765 * b0 + w * 0.0990460;
+          b1 = 0.96300 * b1 + w * 0.2965164;
+          b2 = 0.57000 * b2 + w * 1.0526913;
+          let v = (b0 + b1 + b2 + w * 0.1848) * 0.11 + w * 0.32;
+          if (Math.random() < 0.0005) v += (Math.random() * 2 - 1) * 0.8;   // the odd crackle
+          d[i] = v;
+        }
+        const src = ac.createBufferSource();
+        src.buffer = buf;
+        src.loop = true;
+        const hp = ac.createBiquadFilter(); hp.type = "highpass"; hp.frequency.value = 320;
+        const lp = ac.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 6200;
+        noiseGain = ac.createGain();
+        noiseGain.gain.value = 0;
+        src.connect(hp); hp.connect(lp); lp.connect(noiseGain); noiseGain.connect(ac.destination);
+        src.start();
+      } catch (e) { ac = null; noiseGain = null; return; }
+    }
+    clearTimeout(suspendTimer);
+    if (ac.state === "suspended") ac.resume().catch(() => {});
+  }
+
+  function setStatic(level) {
+    if (!ac || !noiseGain) return;
+    const target = state.staticOn ? level * volCurve(state.volume) * 0.15 : 0;
+    if (Math.abs(target - lastStatic) < 0.0015) return;
+    lastStatic = target;
+    noiseGain.gain.setTargetAtTime(target, ac.currentTime, 0.035);
+    clearTimeout(suspendTimer);
+    if (target === 0) {
+      suspendTimer = setTimeout(() => {
+        if (ac && lastStatic === 0 && ac.state === "running") ac.suspend().catch(() => {});
+      }, 1500);
+    } else if (ac.state === "suspended") {
+      ac.resume().catch(() => {});
+    }
+  }
+
+  /* ───────── engine: direct radio streams ───────── */
+
+  const audio = el.audio;
+  let streamWanted = null, streamIndex = 0, streamTimer = 0;
+
+  const streamEngine = {
+    start(s) {
+      streamWanted = s.id;
+      streamIndex = 0;
+      this.connect(s);
+    },
+    connect(s) {
+      setStatus(s.id, "connecting");
+      audio.src = s.streams[streamIndex];
+      audio.volume = 0;
+      const p = audio.play();
+      if (p && p.catch) {
+        p.catch(err => {
+          if (streamWanted !== s.id) return;
+          if (err && err.name === "NotAllowedError") {     // browser wants a click first
+            setStatus(s.id, "idle");
+            state.power = false;
+            update();
+          }
+        });
+      }
+      clearTimeout(streamTimer);
+      streamTimer = setTimeout(() => {
+        if (streamWanted === s.id && state.status[s.id] === "connecting") this.fail(s);
+      }, 15000);
+    },
+    fail(s) {
+      if (streamIndex < s.streams.length - 1) { streamIndex++; this.connect(s); return; }
+      this.halt();
+      setStatus(s.id, "error");
+      update();
+    },
+    halt() {
+      clearTimeout(streamTimer);
+      audio.pause();
+      audio.removeAttribute("src");
+      try { audio.load(); } catch (e) { /* ignore */ }
+    },
+    stop(s) {
+      streamWanted = null;
+      this.halt();
+      setStatus(s.id, "idle");
+    },
+    volume(v) {
+      const val = clamp(v, 0, 1);
+      if (Math.abs(audio.volume - val) > 0.003) { try { audio.volume = val; } catch (e) { /* iOS */ } }
+    }
+  };
+
+  audio.addEventListener("playing", () => {
+    const s = streamWanted && byId(streamWanted);
+    if (!s) return;
+    clearTimeout(streamTimer);
+    setStatus(s.id, "playing");
+    setMediaSession(s);
+    update();
+  });
+  audio.addEventListener("error", () => {
+    const s = streamWanted && byId(streamWanted);
+    if (s && audio.getAttribute("src")) streamEngine.fail(s);
+  });
+  audio.addEventListener("ended", () => {     // a live stream shouldn't end; reconnect
+    const s = streamWanted && byId(streamWanted);
+    if (s) streamEngine.connect(s);
+  });
+
+  /* ───────── engine: YouTube playlists ───────── */
+
+  let yt = null, ytReady = false, ytFailed = false, ytList = null, ytErrors = 0, ytVol = -1;
+  let ytTapTimer = 0, ytApiTimer = 0, ytStallTimer = 0, ytPoll = 0;
+  const ytStarted = {};
+  const usingFallback = {};
+
+  const playlistFor = s => (usingFallback[s.id] && s.fallbackPlaylist ? s.fallbackPlaylist : s.playlist);
+
+  function loadYouTube() {
+    const first = STATIONS.find(s => s.kind === "youtube");
+    if (!first) return;
+    window.onYouTubeIframeAPIReady = () => {
+      try {
+        const vars = {
+          listType: "playlist", list: first.playlist, autoplay: 0, controls: 0, disablekb: 1,
+          fs: 0, iv_load_policy: 3, playsinline: 1, rel: 0
+        };
+        if (/^https?:$/.test(location.protocol)) vars.origin = location.origin;
+        yt = new window.YT.Player("yt", {
+          width: "100%", height: "100%", playerVars: vars,
+          events: { onReady: ytOnReady, onStateChange: ytOnState, onError: ytOnError }
+        });
+        ytList = first.playlist;
+      } catch (e) { ytBroken(); }
+    };
+    const tag = document.createElement("script");
+    tag.src = "https://www.youtube.com/iframe_api";
+    tag.async = true;
+    tag.onerror = ytBroken;
+    document.head.appendChild(tag);
+  }
+
+  function ytBroken() {
+    ytFailed = true;
+    const s = state.active && byId(state.active);
+    if (s && s.kind === "youtube") { setStatus(s.id, "error"); update(); }
+  }
+
+  function ytOnReady() {
+    ytReady = true;
+    try {
+      const f = yt.getIframe();
+      f.title = "Radio player";
+      f.setAttribute("allow", "autoplay; encrypted-media");
+    } catch (e) { /* ignore */ }
+    const s = state.active && byId(state.active);
+    if (s && s.kind === "youtube" && state.status[s.id] === "connecting") ytEngine.go(s);
+  }
+
+  // The current playlist won't play: try the station's backup playlist, or give up.
+  function ytGiveUp(s) {
+    if (s.fallbackPlaylist && !usingFallback[s.id]) {
+      usingFallback[s.id] = true;
+      ytStarted[s.id] = null;
+      ytErrors = 0;
+      setStatus(s.id, "connecting");
+      ytEngine.go(s);
+    } else {
+      setStatus(s.id, "error");
+      try { yt.pauseVideo(); } catch (e) { /* ignore */ }
+    }
+    update();
+  }
+
+  const ytEngine = {
+    start(s) {
+      setStatus(s.id, "connecting");
+      ytErrors = 0;
+      if (ytFailed) { setStatus(s.id, "error"); return; }
+      if (!ytReady) {
+        clearTimeout(ytApiTimer);
+        ytApiTimer = setTimeout(() => {
+          if (!ytReady && state.active === s.id) { setStatus(s.id, "error"); update(); }
+        }, 20000);
+        return;
+      }
+      this.go(s);
+    },
+    go(s) {
+      const list = playlistFor(s);
+      try {
+        yt.unMute();
+        yt.setVolume(0); ytVol = 0;
+        if (!ytStarted[s.id] || ytList !== list) {
+          // tune in somewhere random, part-way into a song
+          const known = ytList === list && yt.getPlaylist ? yt.getPlaylist() : null;
+          const n = (known && known.length) || s.trackCount || 20;
+          yt.loadPlaylist({
+            list, listType: "playlist",
+            index: Math.floor(Math.random() * n),
+            startSeconds: 20 + Math.floor(Math.random() * 50)
+          });
+          ytList = list;
+          ytStarted[s.id] = "loading";
+        } else {
+          yt.playVideo();
+        }
+      } catch (e) { setStatus(s.id, "error"); return; }
+      clearTimeout(ytTapTimer);
+      ytTapTimer = setTimeout(() => {
+        if (state.active === s.id && state.status[s.id] === "connecting") { state.needsTap = true; render(); }
+      }, 4000);
+      clearTimeout(ytStallTimer);
+      ytStallTimer = setTimeout(() => {
+        if (state.active === s.id && state.status[s.id] === "connecting" && !state.needsTap) ytGiveUp(s);
+      }, 25000);
+    },
+    stop(s) {
+      clearTimeout(ytTapTimer);
+      clearTimeout(ytApiTimer);
+      clearTimeout(ytStallTimer);
+      clearInterval(ytPoll);
+      setStatus(s.id, "idle");
+      if (ytReady) { try { yt.pauseVideo(); } catch (e) { /* ignore */ } }
+    },
+    volume(v) {
+      if (!ytReady) return;
+      const n = Math.round(clamp(v, 0, 1) * 100);
+      if (n !== ytVol) { ytVol = n; try { yt.setVolume(n); } catch (e) { /* ignore */ } }
+    }
+  };
+
+  function ytOnState(e) {
+    const YTS = window.YT && window.YT.PlayerState;
+    if (!YTS) return;
+    const s = state.active && byId(state.active);
+    const mine = s && s.kind === "youtube";
+    if (e.data === YTS.PLAYING) {
+      if (!mine || !state.power) { try { yt.pauseVideo(); } catch (err) { /* ignore */ } return; }
+      ytErrors = 0;
+      state.needsTap = false;
+      clearTimeout(ytTapTimer);
+      clearTimeout(ytStallTimer);
+      if (ytStarted[s.id] === "loading") {
+        ytStarted[s.id] = "on";
+        try { yt.setShuffle(true); yt.setLoop(true); } catch (err) { /* ignore */ }
+      }
+      readTrack();
+      clearInterval(ytPoll);
+      ytPoll = setInterval(readTrack, 3000);
+      setStatus(s.id, "playing");
+      update();
+    } else if (e.data === YTS.PAUSED) {
+      // paused from inside the player (a tap on the artwork): treat it as switching off
+      if (mine && state.power && state.status[s.id] === "playing") togglePower(false);
+    }
+  }
+
+  function ytOnError() {
+    ytErrors++;
+    const s = state.active && byId(state.active);
+    if (ytErrors > 6) {
+      if (s && s.kind === "youtube") ytGiveUp(s);
+      return;
+    }
+    try { yt.nextVideo(); } catch (e) { /* ignore */ }   // skip songs that can't be embedded
+  }
+
+  function readTrack() {
+    if (!ytReady) return;
+    try {
+      const d = yt.getVideoData() || {};
+      if (d.video_id && d.video_id !== state.track.id) {
+        state.track = {
+          id: d.video_id,
+          title: d.title || "",
+          artist: (d.author || "").replace(/\s+-\s+Topic$/i, "")
+        };
+        render();
+      }
+    } catch (e) { /* ignore */ }
+  }
+
+  /* ───────── page color from the album art (the Apple Music touch) ───────── */
+
+  const toHex = n => n.toString(16).padStart(2, "0");
+  const rgbHex = ([r, g, b]) => `#${toHex(r)}${toHex(g)}${toHex(b)}`;
+  const hexRgb = hex => {
+    const h = hex.replace("#", "");
+    return [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16));
+  };
+
+  function rgbToHsl(r, g, b) {
+    r /= 255; g /= 255; b /= 255;
+    const max = Math.max(r, g, b), min = Math.min(r, g, b);
+    const l = (max + min) / 2;
+    if (max === min) return [0, 0, l];
+    const d = max - min;
+    const s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+    let h;
+    if (max === r) h = (g - b) / d + (g < b ? 6 : 0);
+    else if (max === g) h = (b - r) / d + 2;
+    else h = (r - g) / d + 4;
+    return [h / 6, s, l];
+  }
+
+  function hslToRgb(h, s, l) {
+    if (s === 0) { const v = Math.round(l * 255); return [v, v, v]; }
+    const hue = t => {
+      if (t < 0) t += 1;
+      if (t > 1) t -= 1;
+      if (t < 1 / 6) return p + (q - p) * 6 * t;
+      if (t < 1 / 2) return q;
+      if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6;
+      return p;
+    };
+    const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+    const p = 2 * l - q;
+    return [hue(h + 1 / 3), hue(h), hue(h - 1 / 3)].map(v => Math.round(v * 255));
+  }
+
+  function luminance([r, g, b]) {
+    const f = c => { c /= 255; return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };
+    return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+  }
+
+  // Lightest version of a hue that white text still reads on (4.6:1 or better)
+  function maxLightForWhite(h, s) {
+    let lo = 0, hi = 1;
+    for (let i = 0; i < 14; i++) {
+      const mid = (lo + hi) / 2;
+      const ratio = 1.05 / (luminance(hslToRgb(h, s, mid)) + 0.05);
+      if (ratio >= 4.6) lo = mid; else hi = mid;
+    }
+    return lo;
+  }
+
+  function paletteFrom(primary, secondary) {
+    const [h, s0, l] = rgbToHsl(...primary);
+    const s = Math.min(s0, 0.82);
+    const top = clamp(l, 0.16, maxLightForWhite(h, s));
+    const [h2, s20, l2] = rgbToHsl(...secondary);
+    const s2 = Math.min(s20, 0.82);
+    const alt = clamp(l2, 0.14, maxLightForWhite(h2, s2));
+    return {
+      glow: rgbHex(hslToRgb(h, s, top)),
+      base: rgbHex(hslToRgb(h, s, Math.max(0.1, top - 0.1))),
+      alt: rgbHex(hslToRgb(h2, s2, Math.max(0.1, alt - 0.04)))
+    };
+  }
+
+  // Find the strongest color in an image, and a second, different one
+  function extractColors(img) {
+    const w = 48;
+    const h = Math.max(1, Math.round(w * (img.naturalHeight || 9) / (img.naturalWidth || 16)));
+    const canvas = document.createElement("canvas");
+    canvas.width = w; canvas.height = h;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    ctx.drawImage(img, 0, 0, w, h);
+    const data = ctx.getImageData(0, 0, w, h).data;     // throws if the image isn't readable
+    const BINS = 36;
+    const bins = Array.from({ length: BINS }, () => ({ w: 0, r: 0, g: 0, b: 0 }));
+    let ar = 0, ag = 0, ab = 0, an = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      const r = data[i], g = data[i + 1], b = data[i + 2];
+      const [hh, ss, ll] = rgbToHsl(r, g, b);
+      if (ll < 0.06 || ll > 0.96) continue;               // skip letterboxing and paper white
+      ar += r; ag += g; ab += b; an++;
+      if (ss < 0.14) continue;
+      const weight = ss * (1 - Math.abs(ll - 0.5) * 1.3);
+      if (weight <= 0) continue;
+      const bin = bins[Math.floor(hh * BINS) % BINS];
+      bin.w += weight; bin.r += r * weight; bin.g += g * weight; bin.b += b * weight;
+    }
+    const avg = an ? [ar / an, ag / an, ab / an].map(Math.round) : [40, 40, 44];
+    const score = i => bins[i].w + 0.5 * (bins[(i + 1) % BINS].w + bins[(i + BINS - 1) % BINS].w);
+    const order = bins.map((_, i) => i).sort((a, b) => score(b) - score(a));
+    const colorOf = i => { const x = bins[i]; return [x.r / x.w, x.g / x.w, x.b / x.w].map(Math.round); };
+    const total = bins.reduce((t, x) => t + x.w, 0);
+    if (!order.length || bins[order[0]].w < Math.max(1.5, total * 0.08)) {
+      return { primary: avg, secondary: avg };            // mostly grey art
+    }
+    const p = order[0];
+    const far = order.find(i => {
+      const d = Math.min(Math.abs(i - p), BINS - Math.abs(i - p));
+      return d >= 4 && bins[i].w >= bins[p].w * 0.15;
+    });
+    return { primary: colorOf(p), secondary: far != null ? colorOf(far) : avg };
+  }
+
+  function loadImage(src) {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      img.crossOrigin = "anonymous";
+      img.referrerPolicy = "no-referrer";
+      const timer = setTimeout(() => reject(new Error("timeout")), 8000);
+      img.onload = () => { clearTimeout(timer); resolve(img); };
+      img.onerror = () => { clearTimeout(timer); reject(new Error("load")); };
+      img.src = src;
+    });
+  }
+
+  const artCache = new Map();
+  async function artFor(videoId) {
+    if (artCache.has(videoId)) return artCache.get(videoId);
+    const thumb = `https://i.ytimg.com/vi/${encodeURIComponent(videoId)}/mqdefault.jpg`;
+    const sources = [thumb];
+    if (COLOR_PROXY) sources.push(COLOR_PROXY + encodeURIComponent(`i.ytimg.com/vi/${videoId}/mqdefault.jpg`));
+    let colors = null;
+    for (const src of sources) {
+      try { colors = extractColors(await loadImage(src)); break; } catch (e) { /* try the next */ }
+    }
+    const result = { colors, img: thumb };
+    artCache.set(videoId, result);
+    return result;
+  }
+
+  const stationPalette = s => {
+    const [a, b] = s.backdrop || ["#3A3A3C", "#1C1C1E"];
+    return paletteFrom(hexRgb(a), hexRgb(b));
+  };
+
+  let backdropKey = null, backdropFlip = 0;
+  const bdLayers = el.backdrop ? Array.from(el.backdrop.querySelectorAll(".bd-layer")) : [];
+
+  function paintBackdrop(pal, img) {
+    if (!bdLayers.length) return;
+    backdropFlip = 1 - backdropFlip;
+    const next = bdLayers[backdropFlip], prev = bdLayers[1 - backdropFlip];
+    next.style.background =
+      `radial-gradient(80% 65% at 12% 0%, ${pal.glow} 0%, ${pal.glow}00 72%),` +
+      `radial-gradient(75% 70% at 100% 100%, ${pal.alt} 0%, ${pal.alt}00 70%),` +
+      `${pal.base}`;
+    const artLayer = next.querySelector(".bd-art");
+    artLayer.style.backgroundImage = img ? `url("${img}")` : "none";
+    next.classList.add("is-on");
+    prev.classList.remove("is-on");
+    document.body.classList.add("is-tinted");
+    document.body.style.setProperty("--tint", pal.base);
+    document.body.style.setProperty("--nav-bg", `${pal.base}b8`);
+    el.themeMetas.forEach(m => m.setAttribute("content", pal.base));
+  }
+
+  function clearBackdrop() {
+    bdLayers.forEach(l => l.classList.remove("is-on"));
+    document.body.classList.remove("is-tinted");
+    document.body.style.removeProperty("--tint");
+    document.body.style.removeProperty("--nav-bg");
+    el.themeMetas.forEach(m => m.setAttribute("content", m.dataset.default || m.getAttribute("content")));
+  }
+  el.themeMetas.forEach(m => { m.dataset.default = m.getAttribute("content"); });
+
+  function updateBackdrop() {
+    let key = null, station = null, videoId = null;
+    if (state.power) {
+      station = state.active ? byId(state.active) : shownStation();
+      if (station.kind === "youtube" && state.active === station.id && state.track.id) {
+        videoId = state.track.id;
+        key = `yt:${videoId}`;
+      } else {
+        key = `st:${station.id}`;
+      }
+    }
+    if (key === backdropKey) return;
+    backdropKey = key;
+    if (!key) { clearBackdrop(); return; }
+    if (!videoId) { paintBackdrop(stationPalette(station)); return; }
+    // keep the current colors until the new artwork has been read
+    artFor(videoId).then(({ colors, img }) => {
+      if (backdropKey !== key) return;
+      const pal = colors ? paletteFrom(colors.primary, colors.secondary) : stationPalette(station);
+      paintBackdrop(pal, img);
+    });
+  }
+
+  /* ───────── switching stations on and off ───────── */
+
+  const engineFor = s => (s.kind === "youtube" ? ytEngine : streamEngine);
+
+  function setStatus(id, st) { state.status[id] = st; }
+
+  function setActive(id) {
+    const prev = state.active && byId(state.active);
+    if (prev) engineFor(prev).stop(prev);
+    state.active = id || null;
+    state.needsTap = false;
+    if (id) {
+      const s = byId(id);
+      if (s.kind === "youtube") state.track = { id: "", title: "", artist: "" };
+      engineFor(s).start(s);
+    }
+  }
+
+  function wanted() {
+    if (!state.power) return null;
+    if (state.glide) return state.glide.target;
+    const n = nearest(state.freq);
+    return Math.abs(n.dial - state.freq) < LOCK ? n.id : null;
+  }
+
+  let pendingId = null, pendingTimer = 0;
+
+  function update() {
+    const want = wanted();
+    if (want !== state.active) {
+      if (state.dragging && want) {
+        // while dragging, only start a station once the needle rests in its band
+        if (state.active) setActive(null);
+        if (pendingId !== want) {
+          clearTimeout(pendingTimer);
+          pendingId = want;
+          pendingTimer = setTimeout(() => {
+            pendingId = null;
+            if (wanted() === want && state.active !== want) { setActive(want); mix(); render(); }
+          }, 160);
+        }
+      } else {
+        clearTimeout(pendingTimer);
+        pendingId = null;
+        setActive(want);
+      }
+    } else if (pendingId) {
+      clearTimeout(pendingTimer);
+      pendingId = null;
+    }
+    mix();
+    render();
+  }
+
+  function mix() {
+    let music = 0, hiss = 0;
+    if (state.power) {
+      if (state.active) {
+        const sig = signalFor(state.active);
+        const st = state.status[state.active];
+        if (st === "playing") { music = sig; hiss = 1 - sig; }
+        else if (st === "connecting") hiss = state.needsTap ? 0.12 : Math.max(1 - sig, 0.3);
+        else if (st === "error") hiss = 0;
+        else hiss = 1 - sig;
+      } else {
+        hiss = 1;
+      }
+    }
+    if (state.active) engineFor(byId(state.active)).volume(volCurve(state.volume) * music);
+    setStatic(hiss);
+  }
+
+  /* ───────── tuning ───────── */
+
+  let raf = 0;
+  const ease = t => (t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+
+  function tuneTo(id, { powerOn = true } = {}) {
+    const s = byId(id);
+    if (!s) return;
+    ensureAudio();
+    if (powerOn) state.power = true;
+    cancelAnimationFrame(raf);
+    const from = state.freq, to = s.dial, dist = Math.abs(to - from);
+    if (dist < 0.01 || reduceMotion.matches) {
+      state.glide = null;
+      state.freq = to;
+      update();
+      save();
+      return;
+    }
+    state.glide = { from, to, t0: performance.now(), dur: clamp(260 + dist * 40, 260, 950), target: id };
+    update();
+    raf = requestAnimationFrame(stepGlide);
+  }
+
+  function stepGlide(now) {
+    const g = state.glide;
+    if (!g) return;
+    const t = clamp((now - g.t0) / g.dur, 0, 1);
+    state.freq = g.from + (g.to - g.from) * ease(t);
+    if (t >= 1) {
+      state.freq = g.to;
+      state.glide = null;
+      update();
+      save();
+      return;
+    }
+    update();
+    raf = requestAnimationFrame(stepGlide);
+  }
+
+  function cancelGlide() {
+    cancelAnimationFrame(raf);
+    state.glide = null;
+  }
+
+  function stepStation(dir) {
+    const cur = shownStation();
+    const i = byDial.indexOf(cur);
+    const next = byDial[clamp(i + dir, 0, byDial.length - 1)];
+    if (next !== cur || Math.abs(cur.dial - state.freq) > 0.01) tuneTo(next.id, { powerOn: state.power });
+  }
+
+  function togglePower(force) {
+    const on = typeof force === "boolean" ? force : !state.power;
+    if (on) ensureAudio();
+    if (on === state.power) return;
+    state.power = on;
+    if (on) {
+      const n = nearest(state.freq);
+      if (Math.abs(n.dial - state.freq) > 0.01) { tuneTo(n.id); return; }
+    } else {
+      cancelGlide();
+      const n = nearest(state.freq);
+      state.freq = n.dial;
+    }
+    update();
+    if ("mediaSession" in navigator) {
+      try { navigator.mediaSession.playbackState = on ? "playing" : "paused"; } catch (e) { /* ignore */ }
+    }
+  }
+
+  function retry() {
+    const id = state.active;
+    if (!id) return;
+    ensureAudio();
+    const s = byId(id);
+    if (s.kind === "youtube") {
+      usingFallback[id] = false;
+      ytStarted[id] = null;
+      if (ytFailed) { ytFailed = false; if (!window.YT) loadYouTube(); }
+    }
+    setActive(null);
+    update();
+  }
+
+  /* dragging the dial */
+
+  function freqFromX(x) {
+    const r = el.scale.getBoundingClientRect();
+    const f = MIN + clamp((x - r.left) / r.width, 0, 1) * (MAX - MIN);
+    return Math.round(f * 20) / 20;
+  }
+
+  el.scale.addEventListener("pointerdown", e => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    try { el.scale.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+    if (state.power) ensureAudio();
+    cancelGlide();
+    state.dragging = true;
+    el.dial.classList.add("is-dragging");
+    el.scale.focus({ preventScroll: true });
+    state.freq = freqFromX(e.clientX);
+    update();
+  });
+  el.scale.addEventListener("pointermove", e => {
+    if (!state.dragging) return;
+    state.freq = freqFromX(e.clientX);
+    update();
+  });
+  const endDrag = () => {
+    if (!state.dragging) return;
+    state.dragging = false;
+    el.dial.classList.remove("is-dragging");
+    tuneTo(nearest(state.freq).id, { powerOn: state.power });
+  };
+  el.scale.addEventListener("pointerup", endDrag);
+  el.scale.addEventListener("pointercancel", endDrag);
+  el.scale.addEventListener("lostpointercapture", endDrag);
+
+  el.scale.addEventListener("keydown", e => {
+    const keys = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1, PageDown: -1, PageUp: 1 };
+    if (e.key in keys) { e.preventDefault(); stepStation(keys[e.key]); }
+    else if (e.key === "Home") { e.preventDefault(); tuneTo(byDial[0].id, { powerOn: state.power }); }
+    else if (e.key === "End") { e.preventDefault(); tuneTo(byDial[byDial.length - 1].id, { powerOn: state.power }); }
+  });
+
+  /* ───────── controls ───────── */
+
+  el.power.addEventListener("click", () => togglePower());
+  el.retry.addEventListener("click", retry);
+
+  function paintVolume() {
+    el.volume.value = Math.round(state.volume * 100);
+    el.volume.style.setProperty("--fill", `${Math.round(state.volume * 100)}%`);
+  }
+  el.volume.addEventListener("input", () => {
+    state.volume = clamp(el.volume.value / 100, 0, 1);
+    paintVolume();
+    mix();
+    save();
+  });
+
+  el.staticBtn.addEventListener("click", () => {
+    state.staticOn = !state.staticOn;
+    lastStatic = -1;
+    mix();
+    renderSettings();
+    save();
+  });
+
+  el.sleep.addEventListener("click", () => {
+    state.sleepIndex = (state.sleepIndex + 1) % SLEEP_STEPS.length;
+    const mins = SLEEP_STEPS[state.sleepIndex];
+    state.sleepAt = mins ? Date.now() + mins * 60000 : 0;
+    renderSettings();
+  });
+
+  function tickSleep() {
+    if (state.sleepAt && Date.now() >= state.sleepAt) {
+      state.sleepAt = 0;
+      state.sleepIndex = 0;
+      togglePower(false);
+    }
+    renderSettings();
+  }
+
+  function renderSettings() {
+    if (state.sleepAt) {
+      const left = Math.max(1, Math.ceil((state.sleepAt - Date.now()) / 60000));
+      setText(el.sleep, `${left} min`);
+      el.sleep.setAttribute("aria-label", `Sleep timer, ${left} minutes left. Change`);
+    } else {
+      setText(el.sleep, "off");
+      el.sleep.setAttribute("aria-label", "Sleep timer, off. Change");
+    }
+    setText(el.staticBtn, state.staticOn ? "on" : "off");
+    el.staticBtn.setAttribute("aria-pressed", String(state.staticOn));
+    el.staticBtn.setAttribute("aria-label", `Tuning static, ${state.staticOn ? "on" : "off"}`);
+  }
+
+  document.addEventListener("keydown", e => {
+    if (e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
+    const t = e.target;
+    const typing = t && t.closest && t.closest("input, textarea, select, [contenteditable]");
+    const onControl = t && t.closest && t.closest("button, a");
+    if ((e.key === " " || e.code === "Space") && !typing && !onControl) {
+      e.preventDefault();
+      togglePower();
+    } else if (/^[1-9]$/.test(e.key) && !typing) {
+      const s = STATIONS[Number(e.key) - 1];
+      if (s) { e.preventDefault(); tuneTo(s.id); }
+    }
+  });
+
+  /* lock screen and headphone controls (for the live stream) */
+  function setMediaSession(s) {
+    if (!("mediaSession" in navigator) || !window.MediaMetadata) return;
+    try {
+      const show = currentShow(s, zoned(s));
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: show ? show.show : s.name,
+        artist: s.name,
+        album: taglineFor(s),
+        artwork: s.artwork ? [{ src: s.artwork, sizes: "512x512", type: "image/png" }] : []
+      });
+      navigator.mediaSession.playbackState = "playing";
+    } catch (e) { /* ignore */ }
+  }
+  if ("mediaSession" in navigator) {
+    const h = (action, fn) => { try { navigator.mediaSession.setActionHandler(action, fn); } catch (e) { /* unsupported */ } };
+    h("play", () => togglePower(true));
+    h("pause", () => togglePower(false));
+    h("stop", () => togglePower(false));
+    h("nexttrack", () => stepStation(1));
+    h("previoustrack", () => stepStation(-1));
+  }
+
+  /* ───────── drawing the state ───────── */
+
+  function setText(node, text) {
+    if (node.textContent !== text) node.textContent = text;
+  }
+
+  function render() {
+    const s = shownStation();
+    const here = state.active === s.id;
+    const st = here ? state.status[s.id] : "idle";
+    const inBand = Math.abs(s.dial - state.freq) < LOCK;
+
+    const deviceStatus = !state.power ? "off" : !state.active ? "searching" : state.status[state.active];
+    el.device.dataset.power = state.power ? "on" : "off";
+    el.device.dataset.status = deviceStatus;
+    el.device.dataset.kind = s.kind;
+    el.device.dataset.station = s.id;
+
+    // screen
+    for (const id in covers) covers[id].classList.toggle("is-shown", id === s.id);
+    const showPlayer = s.kind === "youtube" && here && state.power && (st === "playing" || state.needsTap);
+    el.screen.classList.toggle("show-player", showPlayer);
+    el.hint.hidden = !(state.needsTap && here && state.power);
+
+    // headline
+    setText(el.numeral, s.numeral || "");
+    setText(el.name, s.name);
+    setText(el.tagline, taglineFor(s));
+
+    let status = "Off";
+    if (state.power) {
+      if (!state.active) status = "Tuning";
+      else if (state.status[state.active] === "connecting") status = state.needsTap ? "Tap to start" : "Tuning in";
+      else if (state.status[state.active] === "playing") status = byId(state.active).kind === "stream" ? "Live" : "Playing";
+      else if (state.status[state.active] === "error") status = "Can\u2019t connect";
+    }
+    setText(el.statusText, status);
+
+    // what's on
+    let label = "", title = "", sub = "";
+    if (s.kind === "stream") {
+      const z = zoned(s);
+      const show = currentShow(s, z);
+      label = "On air";
+      title = show ? show.show : `Live from ${s.city || "the station"}`;
+      sub = z && s.city ? `It\u2019s ${z.clock} in ${s.city}` : "";
+    } else if (here && state.track.title && state.power) {
+      label = "Now playing";
+      title = state.track.title;
+      sub = state.track.artist;
+    } else {
+      label = "On this station";
+      title = `A shuffle of ${s.trackCount || "many"} songs`;
+      sub = s.albumLine || "";
+    }
+    setText(el.nowLabel, label);
+    setText(el.nowTitle, title);
+    setText(el.nowSub, sub);
+
+    // problems
+    const failing = here && st === "error" && state.power;
+    el.alert.hidden = !failing;
+    if (failing) {
+      setText(el.alertText, s.errorText || `${s.name} didn\u2019t load. Check your connection, then try again.`);
+      if (s.link) {
+        el.alertLink.hidden = false;
+        el.alertLink.href = s.link;
+        setText(el.alertLink, s.linkLabel || "Open the station");
+      } else {
+        el.alertLink.hidden = true;
+      }
+    }
+
+    // power button and hint
+    el.power.setAttribute("aria-pressed", String(state.power));
+    el.power.setAttribute("aria-label", state.power ? "Turn off" : "Turn on");
+    let hint = "Press play, or drag the dial to tune.";
+    if (state.power) {
+      if (!state.active) hint = "Between stations.";
+      else if (st === "connecting") hint = state.needsTap ? "Tap the artwork to start." : `Tuning in to ${s.name}\u2026`;
+      else if (st === "playing") hint = s.kind === "youtube" ? "Shuffle is on. Songs keep coming." : `Streaming live from ${s.city || "the station"}.`;
+      else if (st === "error") hint = "";
+    }
+    setText(el.powerHint, hint);
+    el.powerHint.hidden = !hint;
+
+    // dial
+    placeNeedle();
+    const tuned = inBand ? s.id : null;
+    for (const id in markerEls) markerEls[id].classList.toggle("is-tuned", id === tuned && state.power);
+    for (const id in presetBtns) presetBtns[id].setAttribute("aria-pressed", String(id === tuned && !state.dragging));
+    el.lamp.classList.toggle("is-on", state.power && state.active === tuned && state.status[tuned] === "playing" && signalFor(tuned) > 0.85);
+    el.scale.setAttribute("aria-valuenow", state.freq.toFixed(1));
+    el.scale.setAttribute("aria-valuetext", inBand ? `${s.name}` : `${state.freq.toFixed(1)} MHz, between stations`);
+
+    // station list
+    for (const id in cards) {
+      const playing = isPlaying(id);
+      cards[id].card.classList.toggle("is-playing", playing);
+      setText(cards[id].label, playing ? "Turn off" : "Tune in");
+      cards[id].btn.setAttribute("aria-label", playing ? `Turn off ${byId(id).name}` : `Tune in to ${byId(id).name}`);
+    }
+
+    // page color
+    updateBackdrop();
+
+    // tab title
+    let docTitle = "Dial";
+    if (state.power && state.active && state.status[state.active] === "playing") {
+      const a = byId(state.active);
+      docTitle = a.kind === "youtube" && state.track.title
+        ? `${state.track.title} \u2013 ${a.name}`
+        : `${a.name} \u2013 Dial`;
+    }
+    if (document.title !== docTitle) document.title = docTitle;
+  }
+
+  /* ───────── start ───────── */
+
+  paintVolume();
+  renderSettings();
+  drawScale();
+  render();
+
+  if ("ResizeObserver" in window) new ResizeObserver(drawScale).observe(el.scale);
+  else window.addEventListener("resize", drawScale);
+
+  setInterval(() => { tickSleep(); render(); }, 15000);
+
+  loadYouTube();
+
+  // handy for checking things from the browser console
+  window.dial = { state, tuneTo, togglePower, render, paletteFrom, extractColors, paintBackdrop, stationPalette };
+})();
